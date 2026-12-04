@@ -161,7 +161,9 @@
 
       <template v-for="group in groupedChats" :key="group.id || 'unassigned'">
         <div class="group/profile flex items-center gap-1 px-2 pt-2 pb-1">
-          <icon name="Folder" :size="12" class="shrink-0 text-slate-400"></icon>
+          <button @click="toggleGroup(group)" class="shrink-0 p-0.5 text-slate-400 hover:text-indigo-500 pointer-coarse:tap-target" :aria-expanded="!group.collapsed" :title="group.collapsed ? 'Expand' : 'Collapse'">
+            <icon name="Folder" :size="12"></icon>
+          </button>
           <span class="flex-1 min-w-0 truncate text-[11px] font-semibold uppercase tracking-wide text-slate-400">{{ group.name }}</span>
           <span v-if="group.badge" class="shrink-0 w-2 h-2 rounded-full" :class="group.badge.cls" role="img" :title="group.badge.label" :aria-label="group.badge.label"></span>
           <template v-if="group.profile">
@@ -177,14 +179,16 @@
           </template>
         </div>
 
-        <chat-list-item v-for="chat in group.pinned" :key="'p'+chat.id" :chat="chat" :active="chat.id === currentChatId"
-          :can-edit="canEditChat(chat)" :can-delete="!isMemberProfile(chat.profileId)"
-          @select="selectChat" @rename="renameChat" @toggle-pin="togglePin" @delete="deleteChat"></chat-list-item>
-        <chat-list-item v-for="chat in group.unpinned" :key="'u'+chat.id" :chat="chat" :active="chat.id === currentChatId"
-          :can-edit="canEditChat(chat)" :can-delete="!isMemberProfile(chat.profileId)"
-          @select="selectChat" @rename="renameChat" @toggle-pin="togglePin" @delete="deleteChat"></chat-list-item>
+        <template v-if="!group.collapsed">
+          <chat-list-item v-for="chat in group.pinned" :key="'p'+chat.id" :chat="chat" :active="chat.id === currentChatId"
+            :can-edit="canEditChat(chat)" :can-delete="!isMemberProfile(chat.profileId)"
+            @select="selectChat" @rename="renameChat" @toggle-pin="togglePin" @delete="deleteChat"></chat-list-item>
+          <chat-list-item v-for="chat in group.unpinned" :key="'u'+chat.id" :chat="chat" :active="chat.id === currentChatId"
+            :can-edit="canEditChat(chat)" :can-delete="!isMemberProfile(chat.profileId)"
+            @select="selectChat" @rename="renameChat" @toggle-pin="togglePin" @delete="deleteChat"></chat-list-item>
 
-        <p v-if="!group.pinned.length && !group.unpinned.length" class="px-2 pb-2 text-[11px] text-slate-400 italic">No chats</p>
+          <p v-if="!group.pinned.length && !group.unpinned.length" class="px-2 pb-2 text-[11px] text-slate-400 italic">No chats</p>
+        </template>
       </template>
     </div>
 
@@ -4566,17 +4570,24 @@ const app = createApp({
     const chatMemoriesDesc = computed(() => [...chatMemories.value].sort((a, b) => b.createdAt - a.createdAt));
     const streamingDisplay = computed(() => stripMemoryTagsForDisplay(streamingContent.value));
 
+    // In-memory only; keyed by profile id ('unassigned' for the null group). Ignored while searching.
+    const collapsedGroups = ref({});
+    function toggleGroup(group) {
+      const key = group.id || 'unassigned';
+      collapsedGroups.value = { ...collapsedGroups.value, [key]: !collapsedGroups.value[key] };
+    }
+
     const groupedChats = computed(() => {
       const q = searchQuery.value.toLowerCase();
       const list = q ? chats.value.filter(c => c.title.toLowerCase().includes(q)) : chats.value;
       const sorted = [...list].sort((a, b) => b.updatedAt - a.updatedAt);
       const groups = profiles.value.map(p => ({
-        id: p.id, name: p.name, profile: p, badge: shareBadge(p.shareId),
+        id: p.id, name: p.name, profile: p, badge: shareBadge(p.shareId), collapsed: !q && !!collapsedGroups.value[p.id],
         pinned: sorted.filter(c => c.profileId === p.id && c.isPinned),
         unpinned: sorted.filter(c => c.profileId === p.id && !c.isPinned)
       }));
       groups.push({
-        id: null, name: 'Unassigned', profile: null,
+        id: null, name: 'Unassigned', profile: null, collapsed: !q && !!collapsedGroups.value.unassigned,
         pinned: sorted.filter(c => !c.profileId && c.isPinned),
         unpinned: sorted.filter(c => !c.profileId && !c.isPinned)
       });
@@ -5717,7 +5728,7 @@ const app = createApp({
 
     return {
       settings, showSettings, settingsSection, sidebarOpen, searchQuery, toasts, memoryCategories,
-      chats, chatIds, profiles, currentChatId, currentChat, messages,
+      chats, chatIds, profiles, currentChatId, currentChat, messages, toggleGroup,
       isSharedChat, currentIsMember, assignableProfiles, profileReadonly, hasApiKey, cannotSend,
       waitingForAi, lateDividers, canEditChat, isMemberProfile, authorOf,
       groupedChats, currentSessionInfo,
