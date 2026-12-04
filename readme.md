@@ -229,10 +229,11 @@ Phase 1 (Core MVP — done) ──> Phase 2 (Power UX) ──> Phase 3a (Profile
   * Settings: configurable base URL (default `http://localhost:1234/v1`), optional API key, and free-text model name.
   * Supports `localhost`, LAN IPs/hostnames, and publicly resolvable hostnames — enabling on-machine, LAN-hosted, or remotely reachable local-model servers.
 
-* **Remote Storage Sync (Cloud/Self-Hosted):**
-  * Multi-device synchronization using Origin Private File System (OPFS) combined with WebDAV or S3-compatible APIs (Google Drive, OneDrive, AWS, self-hosted).
-  * Syncs individual chat files rather than a monolithic database to gracefully handle offline usage and merge conflicts.
-  * Zero-trust architecture: all synced data is encrypted client-side (AES-GCM) before leaving the browser.
+* **Shared Profiles (Collaboration):** *(see [`docs/sharing.md`](docs/sharing.md))*
+  * Share one profile (its chats, messages, memories, files, images) between devices or people through an optional self-hosted PHP mailbox ([`sync-server/`](sync-server/README.md)) — works from `file://` and `https://`. Requires password mode.
+  * Local-first: IndexedDB stays canonical, the mailbox is transport only. Everything is end-to-end encrypted and signed client-side (per-share profile key, Ed25519 device/owner keys); the server never sees plaintext, names, or titles.
+  * Owner-managed membership (invite + mandatory safety-code confirmation, member removal with key rotation, owner recovery from a `.calyx` backup); members may only add content.
+  * Context composition for multiple participants: name-prefixed turns, "Send to AI" / "Add to chat", late-sync notes.
 
 ---
 
@@ -240,13 +241,13 @@ Phase 1 (Core MVP — done) ──> Phase 2 (Power UX) ──> Phase 3a (Profile
 
 These rules are non-negotiable for all future development iterations and must be enforced at every phase.
 
-* **Export/Import Parity:** The backup pipeline iterates all Dexie tables generically — any new table or field is included automatically with no code change required. The only permitted exclusions are secret-shaped fields (API keys, tokens, passwords, authorization headers), stripped on export and ignored on import by a central pattern-based registry, and the `vault` table (encryption keyring), which never leaves the device (see `plans/architecture.md` §7.1, §9.5). No non-secret setting may exist that cannot round-trip through a backup file.
-* **Remote Sync Coverage:** Every setting and piece of user content must be included in the remote sync payload when a remote storage target is configured. Partial sync is not permitted.
+* **Export/Import Parity:** The backup pipeline iterates all Dexie tables generically — any new table or field is included automatically with no code change required. The only permitted exclusions are secret-shaped fields (API keys, tokens, passwords, authorization headers), stripped on export and ignored on import by a central pattern-based registry, and the `LOCAL_ONLY_TABLES` registry in `index.html` (`vault`, `identity`, `syncState`, `outbox` — device-local keys, keyring, and transport state with no portable meaning), which never leave the device (see [`docs/architecture.md`](docs/architecture.md) §8.1, §8.4). No non-secret setting may exist that cannot round-trip through a backup file.
+* **Remote Sync Coverage:** Every record of a shared profile (except derived digests/segments) is included in its sync payload; global settings, secrets, `vault` and local-only tables are never synced.
 * **Minimal HTML Footprint:** `index.html` must remain as small as possible. Heavy libraries, renderers, and optional features must be loaded dynamically from CDNs at runtime — never bundled inline.
 * **Pinned CDN Versions:** All CDN dependencies must reference a specific, immutable version (e.g., `@1.2.3`). Unpinned or `@latest` references are prohibited to prevent upstream breaking changes.
 * **Offline Resilience:** Core functionality must remain operational without network access. CDN-loaded assets must degrade gracefully or be cached; the user must never be left with a broken interface due to a failed CDN fetch.
-* **Local Storage as Source of Truth:** IndexedDB is the canonical data store. Remote storage is a synchronization target only — it never overrides local state without explicit user action.
-* **Mandatory Encryption at Rest:** Every IndexedDB record is encrypted (AES-GCM-256 via Web Crypto API) except a small set of plaintext index fields needed for querying and the `theme` setting — see `plans/encryption.md`. This applies regardless of whether a password is set; password status only changes how the underlying key is protected, never whether data is encrypted.
+* **Local Storage as Source of Truth:** IndexedDB is the canonical data store. The shared-profile mailbox (`sync-server/`) is a transport only — received changes are validated against the signer's role before being applied, and the mailbox never overrides local state on its own.
+* **Mandatory Encryption at Rest:** Every IndexedDB record is encrypted (AES-GCM-256 via Web Crypto API) except a small set of plaintext index fields needed for querying and the `theme` setting — see [`docs/encryption.md`](docs/encryption.md). This applies regardless of whether a password is set; password status only changes how the underlying key is protected, never whether data is encrypted.
 * **Mandatory Client-Side Encryption (Sync/Export):** Everything synced to remote storage or written to a backup file must be encrypted client-side (AES-GCM via Web Crypto API) before transmission or disk write. No plaintext user data may leave the browser.
 * **Data-Access Layer Only:** All reads/writes of encrypted tables must go through the `seal`/`open` envelope helpers and their `db*` wrappers (`dbGet`, `dbAdd`, `dbPut`, `dbPatch`, etc.) — never raw `db.<table>.get/put/add` on encrypted fields. Future tables are encrypted by default; only `id`/`updatedAt` are plaintext unless explicitly added to `PLAIN_FIELDS`.
 * **Native-First Dependencies:** Prefer native browser APIs and ES module patterns over adding new external libraries. Every new dependency must be justified against an equivalent native implementation.

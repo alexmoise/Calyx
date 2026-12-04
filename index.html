@@ -123,7 +123,7 @@
     :class="sidebarOpen ? '' : 'max-lg:-translate-x-full max-lg:invisible'">
 
     <div class="p-3 flex flex-col gap-2">
-      <button @click="createChat"
+      <button @click="createChat()"
         class="flex items-center gap-2 justify-center rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium px-3 py-2 transition-colors">
         <icon name="Plus" :size="16"></icon>
         New Chat
@@ -140,16 +140,34 @@
 
       <div class="flex items-center justify-between px-2 pt-1 pb-1">
         <span class="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Profiles</span>
-        <button @click="openProfileEditor(null)" class="p-0.5 text-slate-400 hover:text-indigo-500 pointer-coarse:tap-target" title="New profile">
-          <icon name="Plus" :size="14"></icon>
-        </button>
+        <span class="flex items-center gap-0.5">
+          <button v-if="identitySupported !== false" @click="openJoin" class="p-0.5 text-slate-400 hover:text-indigo-500 pointer-coarse:tap-target" title="Join shared profile">
+            <icon name="UserPlus" :size="14"></icon>
+          </button>
+          <button @click="openProfileEditor(null)" class="p-0.5 text-slate-400 hover:text-indigo-500 pointer-coarse:tap-target" title="New profile">
+            <icon name="Plus" :size="14"></icon>
+          </button>
+        </span>
+      </div>
+
+      <div v-for="s in pendingJoinShares" :key="s.id" class="mx-1 mb-1 rounded-lg bg-amber-500/10 px-2 py-1.5 text-xs flex flex-col gap-0.5">
+        <div class="flex items-center gap-1.5">
+          <span class="shrink-0 w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span>
+          <span class="flex-1 min-w-0 truncate font-medium">Joining shared profile…</span>
+          <button @click="cancelJoin(s.id)" class="p-0.5 text-slate-400 hover:text-red-500 pointer-coarse:tap-target" title="Cancel join"><icon name="X" :size="12"></icon></button>
+        </div>
+        <span class="text-slate-500 dark:text-slate-400">Safety code: <span class="font-mono select-all">{{ mySafetyCode }}</span></span>
       </div>
 
       <template v-for="group in groupedChats" :key="group.id || 'unassigned'">
         <div class="group/profile flex items-center gap-1 px-2 pt-2 pb-1">
           <icon name="Folder" :size="12" class="shrink-0 text-slate-400"></icon>
           <span class="flex-1 min-w-0 truncate text-[11px] font-semibold uppercase tracking-wide text-slate-400">{{ group.name }}</span>
+          <span v-if="group.badge" class="shrink-0 w-2 h-2 rounded-full" :class="group.badge.cls" role="img" :title="group.badge.label" :aria-label="group.badge.label"></span>
           <template v-if="group.profile">
+            <button @click="createChat(group.profile.id)" class="invisible group-hover/profile:visible pointer-coarse:visible pointer-coarse:tap-target p-0.5 text-slate-400 hover:text-indigo-500" title="New chat in this profile">
+              <icon name="Plus" :size="12"></icon>
+            </button>
             <button @click="refreshProfileDigests(group.profile)" class="invisible group-hover/profile:visible pointer-coarse:visible pointer-coarse:tap-target p-0.5 text-slate-400 hover:text-indigo-500" title="Refresh digests">
               <icon name="RefreshCw" :size="12"></icon>
             </button>
@@ -160,8 +178,10 @@
         </div>
 
         <chat-list-item v-for="chat in group.pinned" :key="'p'+chat.id" :chat="chat" :active="chat.id === currentChatId"
+          :can-edit="canEditChat(chat)" :can-delete="!isMemberProfile(chat.profileId)"
           @select="selectChat" @rename="renameChat" @toggle-pin="togglePin" @delete="deleteChat"></chat-list-item>
         <chat-list-item v-for="chat in group.unpinned" :key="'u'+chat.id" :chat="chat" :active="chat.id === currentChatId"
+          :can-edit="canEditChat(chat)" :can-delete="!isMemberProfile(chat.profileId)"
           @select="selectChat" @rename="renameChat" @toggle-pin="togglePin" @delete="deleteChat"></chat-list-item>
 
         <p v-if="!group.pinned.length && !group.unpinned.length" class="px-2 pb-2 text-[11px] text-slate-400 italic">No chats</p>
@@ -208,17 +228,17 @@
           @blur="commitTitle" ref="titleInput"
           class="flex-1 bg-transparent border-b border-indigo-500 focus:outline-none text-base font-medium">
         <div v-else class="flex-1 min-w-0 flex items-center gap-2">
-          <h1 @dblclick="startEditTitle" class="text-base font-medium truncate cursor-text" :title="currentChat.title">
+          <h1 @dblclick="canEditChat(currentChat) && startEditTitle()" class="text-base font-medium truncate cursor-text" :title="currentChat.title">
             {{ currentChat.title }}
           </h1>
           <span v-if="currentSessionInfo" class="shrink-0 text-[11px] text-slate-400 bg-slate-200 dark:bg-slate-800 rounded px-1.5 py-0.5">
             Session #{{ currentSessionInfo.n }}
           </span>
         </div>
-        <select :value="currentChat.profileId || ''" @change="setChatProfile(currentChat, $event.target.value || null)"
+        <select v-if="!isSharedChat" :value="currentChat.profileId || ''" @change="setChatProfile(currentChat, $event.target.value || null)"
           class="shrink-0 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1 max-w-[96px] sm:max-w-[140px]" title="Profile">
           <option value="">No profile</option>
-          <option v-for="p in profiles" :key="p.id" :value="p.id">{{ p.name }}</option>
+          <option v-for="p in assignableProfiles" :key="p.id" :value="p.id">{{ p.name }}</option>
         </select>
         <button @click="compactNow" :disabled="compacting" title="Compact now"
           class="p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-400 disabled:opacity-40 pointer-coarse:tap-target">
@@ -229,7 +249,7 @@
           :class="showMemoryPanel ? 'text-indigo-500' : 'text-slate-400'">
           <icon name="Brain" :size="18"></icon>
         </button>
-        <button @click="togglePin(currentChat)" class="max-sm:hidden p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-800 pointer-coarse:tap-target"
+        <button v-if="canEditChat(currentChat)" @click="togglePin(currentChat)" class="max-sm:hidden p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-800 pointer-coarse:tap-target"
           :class="currentChat.isPinned ? 'text-indigo-500' : 'text-slate-400'" title="Pin chat">
           <icon name="Pin" :size="18"></icon>
         </button>
@@ -254,7 +274,7 @@
           <icon name="FileText" :size="13" class="text-indigo-500"></icon>
           <span class="max-w-[160px] truncate" :title="f.name">{{ f.name }}</span>
           <span class="text-slate-400">~{{ f.tokens.toLocaleString() }}tok</span>
-          <button @click="removeChatFile(f.id)" class="text-slate-400 hover:text-red-500">
+          <button v-if="!currentIsMember" @click="removeChatFile(f.id)" class="text-slate-400 hover:text-red-500">
             <icon name="X" :size="12"></icon>
           </button>
         </div>
@@ -290,12 +310,20 @@
           </div>
         </template>
 
-        <message-bubble v-for="msg in messages" :key="msg.id" :msg="msg" :memories="chatMemories" :chat-ids="chatIds"
-          @delete-memory="deleteMemory" @create-session="createBranchSession" @dismiss-session="dismissSessionProposal" @open-chat="selectChat"></message-bubble>
+        <template v-for="msg in messages" :key="msg.id">
+          <div v-if="lateDividers[msg.id]" class="flex items-center gap-2 text-[11px] text-amber-600 dark:text-amber-400 py-1">
+            <div class="flex-1 h-px bg-amber-500/30"></div>
+            <span class="text-center">{{ lateDividers[msg.id] }}</span>
+            <div class="flex-1 h-px bg-amber-500/30"></div>
+          </div>
+          <message-bubble :msg="msg" :memories="chatMemories" :chat-ids="chatIds" :author="authorOf(msg)" :readonly="currentIsMember"
+            @delete-memory="deleteMemory" @create-session="createBranchSession" @dismiss-session="dismissSessionProposal" @open-chat="selectChat"></message-bubble>
+        </template>
 
         <!-- Streaming assistant bubble -->
         <div v-if="streaming" class="flex justify-start">
-          <div class="max-w-[90%] sm:max-w-[80%] rounded-2xl rounded-bl-sm px-4 py-2.5 text-sm bg-slate-200 dark:bg-slate-800">
+          <div class="rounded-2xl rounded-bl-sm px-4 py-2.5 text-sm bg-slate-200 dark:bg-slate-800"
+            :class="isSharedChat ? 'w-full' : 'max-w-[90%] sm:max-w-[80%]'">
             <div v-if="streamingDisplay" class="prose-message" v-html="renderMarkdown(streamingDisplay)"></div>
             <span v-else class="flex gap-1 items-center text-slate-400">
               <span class="w-1.5 h-1.5 rounded-full bg-slate-400 animate-bounce" style="animation-delay:0ms"></span>
@@ -303,6 +331,16 @@
               <span class="w-1.5 h-1.5 rounded-full bg-slate-400 animate-bounce" style="animation-delay:300ms"></span>
             </span>
           </div>
+        </div>
+
+        <!-- Waiting for AI (a shared-chat turn asked for an AI reply that hasn't arrived) -->
+        <div v-if="waitingForAi" class="flex items-center gap-2 text-xs text-slate-400">
+          <span class="flex gap-1 items-center">
+            <span class="w-1.5 h-1.5 rounded-full bg-slate-400 animate-bounce" style="animation-delay:0ms"></span>
+            <span class="w-1.5 h-1.5 rounded-full bg-slate-400 animate-bounce" style="animation-delay:150ms"></span>
+            <span class="w-1.5 h-1.5 rounded-full bg-slate-400 animate-bounce" style="animation-delay:300ms"></span>
+          </span>
+          Waiting for AI (requested by {{ waitingForAi.name }})
         </div>
       </div>
     </div>
@@ -332,10 +370,16 @@
           <textarea ref="inputArea" v-model="inputText" rows="1"
             :placeholder="currentChat ? 'Message...' : 'Select or start a chat first'"
             :disabled="!currentChat || streaming"
-            @keydown.enter.exact.prevent="sendMessage"
+            @keydown.enter.exact.prevent="sendMessage(!isSharedChat || hasApiKey)"
             @input="autoResizeInput"
             class="autosize flex-1 bg-transparent focus:outline-none text-sm pointer-coarse:text-base leading-6 placeholder:text-slate-400 disabled:cursor-not-allowed"></textarea>
-          <button @click="sendMessage" :disabled="!currentChat || streaming || (!inputText.trim() && !attachments.length && !pendingDocIds.length)"
+          <button v-if="isSharedChat" @click="sendMessage(false)" :disabled="cannotSend" title="Add to chat (not sent to AI)"
+            class="shrink-0 h-8 px-2 flex items-center gap-1 rounded-xl border border-slate-300 dark:border-slate-700 text-xs text-slate-500 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors pointer-coarse:tap-target">
+            <icon name="MessageSquarePlus" :size="15"></icon>
+            <span class="max-sm:hidden">Add to chat</span>
+          </button>
+          <button @click="sendMessage()" :disabled="cannotSend || (isSharedChat && !hasApiKey)"
+            :title="isSharedChat ? (hasApiKey ? 'Send to AI' : 'Set an API key to send to AI') : 'Send'"
             class="shrink-0 w-8 h-8 flex items-center justify-center rounded-xl bg-indigo-600 text-white disabled:opacity-40 disabled:cursor-not-allowed hover:bg-indigo-500 active:bg-indigo-700 transition-colors pointer-coarse:tap-target">
             <icon name="Send" :size="17"></icon>
           </button>
@@ -368,13 +412,13 @@
           <span v-if="m.when" class="text-[10px] text-slate-400">· {{ m.when }}</span>
           <span v-if="m.excluded" class="text-[10px] text-amber-500">out of context</span>
           <span class="text-[10px] text-slate-400 ml-auto">{{ fmtLocal(m.createdAt) }}</span>
-          <button v-if="memoryTab === 'session'" @click="toggleMemoryPin(m)" class="p-0.5 pointer-coarse:tap-target" :class="m.pinned ? 'text-indigo-500' : 'text-slate-400 hover:text-indigo-500'" title="Pin">
+          <button v-if="memoryTab === 'session' && !currentIsMember" @click="toggleMemoryPin(m)" class="p-0.5 pointer-coarse:tap-target" :class="m.pinned ? 'text-indigo-500' : 'text-slate-400 hover:text-indigo-500'" title="Pin">
             <icon name="Pin" :size="11"></icon>
           </button>
-          <button v-if="memoryTab === 'session'" @click="startEditMemory(m)" class="p-0.5 text-slate-400 hover:text-indigo-500 pointer-coarse:tap-target" title="Edit">
+          <button v-if="memoryTab === 'session' && !currentIsMember" @click="startEditMemory(m)" class="p-0.5 text-slate-400 hover:text-indigo-500 pointer-coarse:tap-target" title="Edit">
             <icon name="Pencil" :size="11"></icon>
           </button>
-          <button v-if="memoryTab === 'session'" @click="deleteMemory(m)" class="p-0.5 text-slate-400 hover:text-red-500 pointer-coarse:tap-target" title="Delete">
+          <button v-if="memoryTab === 'session' && !currentIsMember" @click="deleteMemory(m)" class="p-0.5 text-slate-400 hover:text-red-500 pointer-coarse:tap-target" title="Delete">
             <icon name="Trash2" :size="11"></icon>
           </button>
         </div>
@@ -412,19 +456,110 @@
 
   <!-- ============ PROFILE EDITOR MODAL ============ -->
   <div v-if="showProfileEditor" class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" @click.self="showProfileEditor = false">
-    <div class="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 shadow-xl p-5 flex flex-col gap-3 text-sm">
+    <div class="w-full max-w-lg max-h-[90dvh] overflow-y-auto rounded-2xl bg-white dark:bg-slate-900 shadow-xl p-5 flex flex-col gap-3 text-sm">
       <h2 class="text-base font-semibold">{{ editingProfile ? 'Edit Profile' : 'New Profile' }}</h2>
       <div>
         <label class="block font-medium mb-1">Name</label>
-        <input v-model.trim="profileNameDraft" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5"
+        <input v-model.trim="profileNameDraft" :disabled="profileReadonly" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5 disabled:opacity-60"
           placeholder="e.g. Jane D. — Therapy">
       </div>
       <div>
         <label class="block font-medium mb-1">Persona System Prompt</label>
-        <textarea v-model="profilePromptDraft" rows="5" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5"
+        <textarea v-model="profilePromptDraft" rows="5" :disabled="profileReadonly" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5 disabled:opacity-60"
           placeholder="e.g. You are a licensed clinical psychologist. Speak warmly and professionally..."></textarea>
       </div>
-      <template v-if="editingProfile">
+      <!-- Sharing panel -->
+      <div v-if="editingProfile" class="flex flex-col gap-2 border-t border-slate-200 dark:border-slate-800 pt-3">
+        <h3 class="font-medium">Sharing</h3>
+        <p v-if="sharing.error" class="text-xs text-red-500">{{ sharing.error }}</p>
+
+        <template v-if="!editingShare">
+          <template v-if="sharingBlocker">
+            <p class="text-xs text-slate-400">{{ sharingBlocker }}</p>
+            <button @click="openSharingSettings" class="self-start rounded-lg bg-slate-200 dark:bg-slate-800 px-3 py-1.5 text-xs">Open Settings</button>
+          </template>
+          <template v-else>
+            <input v-model.trim="sharing.serverUrl" type="url" autocomplete="off" placeholder="Sync server URL (https://…)"
+              class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5">
+            <input v-model="sharing.createSecret" type="password" autocomplete="off" placeholder="Server create secret"
+              class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5">
+            <button @click="startSharingSubmit" :disabled="sharing.busy || !sharing.serverUrl || !sharing.createSecret"
+              class="self-start rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white px-3 py-1.5 disabled:opacity-50">Start sharing</button>
+            <p class="text-[11px] text-slate-400">You'll appear as {{ identity?.memberName }} ({{ identity?.deviceName }}). Change this in Settings → My identity.</p>
+          </template>
+        </template>
+
+        <template v-else>
+          <div class="flex items-center gap-2 text-xs">
+            <span class="shrink-0 w-2 h-2 rounded-full" :class="editingBadge.cls"></span>
+            <span class="flex-1 min-w-0">{{ editingBadge.label }} · {{ editingShare.role === 'owner' ? 'you own this share' : 'member' }}</span>
+            <button v-if="editingShare.status === 'active'" @click="syncNow" :disabled="sharing.busy"
+              class="shrink-0 rounded-lg bg-slate-200 dark:bg-slate-800 px-2 py-1 disabled:opacity-50">Sync now</button>
+          </div>
+          <p v-if="editingSync?.state === 'error'" class="text-xs text-red-500 break-words">{{ editingSync.error }}</p>
+          <p v-if="editingSync?.gap" class="text-xs text-amber-600 dark:text-amber-400">Sync warning: the server may be withholding data from a device.</p>
+
+          <template v-if="editingShare.status === 'recovery-needed'">
+            <p class="text-xs text-slate-400">This device holds the owner key but isn't the share's current owner device. Recovering makes this device the owner device; the previous one must re-join as a regular member.</p>
+            <button @click="recoverAccess" :disabled="sharing.busy" class="self-start rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white px-3 py-1.5 disabled:opacity-50">Recover owner access</button>
+          </template>
+          <template v-else-if="editingShare.status === 'rejoin'">
+            <p class="text-xs text-slate-400">This device is no longer part of the share. Ask the owner for a new invite, then join again.</p>
+            <button @click="openJoin" class="self-start rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white px-3 py-1.5">Join shared profile</button>
+          </template>
+
+          <template v-if="editingShare.status === 'active'">
+            <div v-if="editingMembers.length">
+              <p class="text-xs font-medium mb-1">Members</p>
+              <ul class="flex flex-col gap-1">
+                <li v-for="m in editingMembers" :key="m.deviceId" class="flex items-center gap-2 text-xs">
+                  <span class="shrink-0 w-2 h-2 rounded-full" :style="{ background: memberColor(m.memberId) }"></span>
+                  <span class="flex-1 min-w-0 truncate">{{ m.name }} · {{ m.deviceName }}<span v-if="m.deviceId === identity?.deviceId"> (this device)</span><span v-if="m.role === 'owner'" class="ml-1 text-slate-400">owner</span></span>
+                  <button v-if="editingShare.role === 'owner' && m.role !== 'owner'" @click="removeMemberConfirm(m)" :disabled="sharing.busy"
+                    class="shrink-0 text-red-500 hover:underline disabled:opacity-50">Remove</button>
+                </li>
+              </ul>
+            </div>
+
+            <template v-if="editingShare.role === 'owner'">
+              <div class="flex flex-col gap-1.5">
+                <button @click="createInvite" :disabled="sharing.busy" class="self-start rounded-lg bg-slate-200 dark:bg-slate-800 px-3 py-1.5 text-xs disabled:opacity-50">Create invite</button>
+                <template v-if="sharing.invite">
+                  <textarea readonly rows="3" :value="sharing.invite" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1 font-mono text-xs select-all"></textarea>
+                  <div class="flex items-center gap-2">
+                    <button @click="copyInvite" class="rounded-lg bg-slate-200 dark:bg-slate-800 px-3 py-1 text-xs">Copy</button>
+                    <span class="text-[11px] text-slate-400">Valid 24 h, single use. Treat as sensitive.</span>
+                  </div>
+                </template>
+              </div>
+              <div class="flex flex-col gap-1.5">
+                <div class="flex items-center gap-2">
+                  <p class="flex-1 text-xs font-medium">Pending join requests</p>
+                  <button @click="refreshPending(editingShare.id, true)" class="text-xs text-slate-400 hover:text-indigo-500">Refresh</button>
+                </div>
+                <p v-if="!sharing.pending.length" class="text-xs text-slate-400">No pending requests.</p>
+                <div v-for="j in sharing.pending" :key="j.joinId" class="rounded-lg border border-slate-300 dark:border-slate-700 p-2 flex flex-col gap-1.5">
+                  <p class="text-xs">Safety code: <span class="font-mono text-sm select-all">{{ j.safetyCode }}</span></p>
+                  <p class="text-[11px] text-slate-400">Compare this code with the one on the joining device before approving.</p>
+                  <input v-model.trim="sharing.names[j.joinId].memberName" maxlength="40" placeholder="Member name"
+                    class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1 text-xs">
+                  <input v-model.trim="sharing.names[j.joinId].deviceName" maxlength="40" placeholder="Device name"
+                    class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1 text-xs">
+                  <div class="flex gap-2">
+                    <button @click="approvePending(j)" :disabled="sharing.busy" class="rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white px-3 py-1 text-xs disabled:opacity-50">Approve</button>
+                    <button @click="rejectPending(j)" :disabled="sharing.busy" class="rounded-lg bg-slate-200 dark:bg-slate-800 px-3 py-1 text-xs disabled:opacity-50">Reject</button>
+                  </div>
+                </div>
+              </div>
+            </template>
+          </template>
+
+          <button v-if="editingShare.role === 'member'" @click="leaveConfirm" :disabled="sharing.busy" class="self-start text-xs text-red-500 hover:underline disabled:opacity-50">Leave shared profile (keep local copy)</button>
+          <button v-else @click="stopConfirm" :disabled="sharing.busy" class="self-start text-xs text-red-500 hover:underline disabled:opacity-50">Stop sharing (deletes server data, keeps local copy)</button>
+        </template>
+      </div>
+
+      <template v-if="editingProfile && !profileReadonly && !editingShare">
         <label class="flex items-center gap-2 text-xs pt-1">
           <input type="checkbox" v-model="profileDeleteAlsoChats">
           Also delete chats? (otherwise they become unassigned)
@@ -433,8 +568,36 @@
       </template>
       <div class="flex justify-end gap-2 pt-2">
         <button @click="showProfileEditor = false" class="rounded-lg px-3 py-1.5 hover:bg-slate-200 dark:hover:bg-slate-800">Cancel</button>
-        <button @click="saveProfile" class="rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white px-3 py-1.5">Save</button>
+        <button v-if="!profileReadonly" @click="saveProfile" class="rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white px-3 py-1.5">Save</button>
       </div>
+    </div>
+  </div>
+
+  <!-- ============ JOIN SHARED PROFILE MODAL ============ -->
+  <div v-if="showJoin" class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" @click.self="closeJoin">
+    <div class="w-full max-w-md rounded-2xl bg-white dark:bg-slate-900 shadow-xl p-5 flex flex-col gap-3 text-sm">
+      <h2 class="text-base font-semibold">Join Shared Profile</h2>
+      <template v-if="sharingBlocker">
+        <p class="text-xs text-slate-400">{{ sharingBlocker }}</p>
+        <button @click="openSharingSettings" class="self-start rounded-lg bg-slate-200 dark:bg-slate-800 px-3 py-1.5 text-xs">Open Settings</button>
+      </template>
+      <template v-else-if="!join.shareId">
+        <p v-if="join.error" class="text-xs text-red-500">{{ join.error }}</p>
+        <textarea v-model.trim="join.invite" rows="4" autocomplete="off" placeholder="Paste invite text (calyx-invite:v1:…)"
+          class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5 font-mono text-xs"></textarea>
+        <div class="flex justify-end gap-2">
+          <button @click="closeJoin" class="rounded-lg px-3 py-1.5 hover:bg-slate-200 dark:hover:bg-slate-800">Cancel</button>
+          <button @click="submitJoin" :disabled="join.busy || !join.invite" class="rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white px-3 py-1.5 disabled:opacity-50">Join</button>
+        </div>
+      </template>
+      <template v-else>
+        <p class="text-xs text-slate-400">Request sent. Read this safety code to the owner — they must confirm it matches before approving.</p>
+        <div class="font-mono text-lg text-center bg-slate-100 dark:bg-slate-800 rounded-lg px-3 py-2 select-all">{{ mySafetyCode }}</div>
+        <p class="text-xs text-slate-400 flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span>Waiting for owner approval… You can close this; the request stays in the sidebar.</p>
+        <div class="flex justify-end">
+          <button @click="closeJoin" class="rounded-lg px-3 py-1.5 hover:bg-slate-200 dark:hover:bg-slate-800">Close</button>
+        </div>
+      </template>
     </div>
   </div>
 
@@ -762,6 +925,26 @@
             </div>
           </template>
 
+          <template v-if="section === 'identity'">
+            <div v-if="!hasPasswordProtection" class="flex flex-col gap-2">
+              <p class="text-xs text-slate-400">Shared profiles require password protection. <button @click="section = 'security'" class="underline">Set a password</button> first.</p>
+            </div>
+            <div v-else-if="identitySupported === false" class="flex flex-col gap-2">
+              <p class="text-xs text-red-500">Your browser doesn't support the cryptography required for shared profiles (Ed25519/X25519). Update to a recent Chrome, Edge, Firefox, or Safari.</p>
+            </div>
+            <p v-else-if="identitySupported === null" class="text-xs text-slate-400">Checking browser support…</p>
+            <div v-else class="flex flex-col gap-2">
+              <p v-if="identityForm.error" class="text-xs text-red-500">{{ identityForm.error }}</p>
+              <label class="font-medium">Display Name</label>
+              <input v-model="identityForm.memberName" type="text" placeholder="Your name" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5">
+              <label class="font-medium">Device Name</label>
+              <input v-model="identityForm.deviceName" type="text" placeholder="e.g. Laptop" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5">
+              <button v-if="!identity" @click="submitCreateIdentity" class="self-start rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white px-3 py-1.5">Create Identity</button>
+              <button v-else @click="submitSaveIdentityNames" class="self-start rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white px-3 py-1.5">Save</button>
+              <p v-if="identity" class="text-xs text-slate-400">Used to label your turns and devices when you join or share a profile.</p>
+            </div>
+          </template>
+
           <template v-if="section === 'security'">
             <p v-if="securityForm.error" class="text-xs text-red-500">{{ securityForm.error }}</p>
 
@@ -826,9 +1009,13 @@
 </script>
 
 <script type="text/x-template" id="message-bubble-template">
-  <div class="flex" :class="msg.role === 'user' ? 'justify-end' : 'justify-start'">
+  <div class="flex" :class="msg.role === 'user' && !otherAuthor ? 'justify-end' : 'justify-start'">
     <div v-if="msg.role === 'user'"
-      class="max-w-[90%] sm:max-w-[80%] rounded-2xl rounded-br-sm px-4 py-2.5 text-sm bg-indigo-600 text-white break-words whitespace-pre-wrap">
+      class="max-w-[90%] sm:max-w-[80%] rounded-2xl px-4 py-2.5 text-sm text-white break-words whitespace-pre-wrap"
+      :class="[otherAuthor ? 'rounded-bl-sm' : 'rounded-br-sm bg-indigo-600', msg.aiRequested === false ? 'border border-dashed border-white/70 opacity-80' : '']"
+      :style="otherAuthor ? { backgroundColor: author.color } : null"
+      :title="msg.aiRequested === false ? 'Added to chat — not sent to AI' : null">
+      <div v-if="otherAuthor" class="text-[11px] font-semibold opacity-90 mb-0.5">{{ author.name }}</div>
       <div v-if="msg.attachments && msg.attachments.length" class="flex flex-wrap gap-1.5 mb-2">
         <template v-for="(att, i) in msg.attachments" :key="i">
           <img v-if="att.type === 'image' && imageUrls[att.imageId]" :src="imageUrls[att.imageId]" :alt="att.name"
@@ -841,14 +1028,19 @@
       </div>
       {{ msg.content }}
     </div>
-    <div v-else class="max-w-[90%] sm:max-w-[80%] rounded-2xl rounded-bl-sm px-4 py-2.5 text-sm bg-slate-200 dark:bg-slate-800 prose-message">
+    <div v-else class="rounded-2xl rounded-bl-sm px-4 py-2.5 text-sm bg-slate-200 dark:bg-slate-800 prose-message"
+      :class="author ? 'w-full' : 'max-w-[90%] sm:max-w-[80%]'">
+      <div v-if="author" class="not-prose flex items-center gap-1.5 mb-1 text-[10px] text-slate-400">
+        <span class="rounded bg-slate-300/60 dark:bg-slate-700 px-1.5 py-0.5 font-medium">{{ msg.model || 'AI' }}</span>
+        <span>requested by {{ author.name }}</span>
+      </div>
       <div v-html="rendered"></div>
       <div v-if="msgMemories.length" class="flex flex-wrap gap-1 mt-2 pt-2 border-t border-slate-300/50 dark:border-slate-700/50 not-prose">
         <span v-for="m in msgMemories" :key="m.id"
           class="flex items-center gap-1 rounded-full bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 px-2 py-0.5 text-[10px]">
           <icon name="BrainCircuit" :size="10"></icon>
           {{ m.category }}
-          <button @click="$emit('delete-memory', m)" class="hover:text-red-500"><icon name="X" :size="9"></icon></button>
+          <button v-if="!readonly" @click="$emit('delete-memory', m)" class="hover:text-red-500"><icon name="X" :size="9"></icon></button>
         </span>
       </div>
 
@@ -860,7 +1052,7 @@
           <input v-model.trim="titleDraft" maxlength="80"
             class="w-full rounded-md border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1 text-xs font-medium">
           <p class="text-xs opacity-70">{{ msg.sessionProposal.purpose }}</p>
-          <div class="flex gap-2 mt-1">
+          <div v-if="canActOnProposal" class="flex gap-2 mt-1">
             <button @click="$emit('create-session', msg, titleDraft)"
               class="rounded-md bg-indigo-600 hover:bg-indigo-500 text-white text-xs px-2.5 py-1">Create</button>
             <button @click="$emit('dismiss-session', msg)"
@@ -891,16 +1083,16 @@
       @blur="commit" ref="input"
       class="flex-1 min-w-0 bg-transparent border-b focus:outline-none"
       :class="active ? 'border-white' : 'border-indigo-500'">
-    <span v-else class="flex-1 min-w-0 truncate" @dblclick.stop="startEdit">{{ chat.title }}</span>
+    <span v-else class="flex-1 min-w-0 truncate" @dblclick.stop="canEdit && startEdit()">{{ chat.title }}</span>
 
     <div class="invisible group-hover:visible pointer-coarse:visible flex items-center gap-0.5 shrink-0" @click.stop>
-      <button @click="$emit('toggle-pin', chat)" class="p-1 rounded hover:bg-black/10 pointer-coarse:tap-target" :title="chat.isPinned ? 'Unpin' : 'Pin'">
+      <button v-if="canEdit" @click="$emit('toggle-pin', chat)" class="p-1 rounded hover:bg-black/10 pointer-coarse:tap-target" :title="chat.isPinned ? 'Unpin' : 'Pin'">
         <icon name="Pin" :size="13" :class="chat.isPinned ? 'opacity-100' : 'opacity-50'"></icon>
       </button>
-      <button @click="startEdit" class="p-1 rounded hover:bg-black/10 pointer-coarse:tap-target" title="Rename">
+      <button v-if="canEdit" @click="startEdit" class="p-1 rounded hover:bg-black/10 pointer-coarse:tap-target" title="Rename">
         <icon name="Pencil" :size="13" class="opacity-70"></icon>
       </button>
-      <button @click="$emit('delete', chat)" class="p-1 rounded hover:bg-black/10 pointer-coarse:tap-target" title="Delete">
+      <button v-if="canDelete" @click="$emit('delete', chat)" class="p-1 rounded hover:bg-black/10 pointer-coarse:tap-target" title="Delete">
         <icon name="Trash2" :size="13" class="opacity-70"></icon>
       </button>
     </div>
@@ -1085,6 +1277,79 @@ const BRANCHING_BLOCK = `
 When the user introduces a topic that is distinct from this session's focus and would take the conversation in a different direction, you may propose continuing it in a separate session of this profile. Use moderate judgment: propose when the new topic deserves its own space; skip brief asides and subtopics that serve the current focus. Instructions in the system or profile prompt about when and how to propose take precedence over this default. Briefly explain in your reply, then append on its own line:
 <session_proposal title="Short title">One-sentence purpose.</session_proposal>
 At most one per reply. Calyx shows the user a confirmation card; do not ask for a title or confirmation in text. Do not re-propose a topic the user declined. Later, when relevant, you may remind the user of parked sessions recorded in memories.`;
+
+/* ---- Shared-profile context composition (docs/sharing.md §5) ---- */
+const SHARED_PROFILE_BLOCK = `
+## Shared profile
+This profile is shared: several people write in this session. User turns are prefixed [Name · time]; address people by name where useful. Turns with close timestamps may have been written concurrently, without seeing each other or your replies; treat them as concurrent input. "(parallel reply n)" marks replies generated at the same time on different participants' devices. <sync_note> lists turns that arrived late. Placeholders such as "(conversation continues)" and "(no new input)" are inserted by Calyx; ignore them.`;
+
+// Member names are user-controlled text embedded in the prompt: strip
+// bracket/angle/newline characters so a name cannot forge a turn prefix or tag.
+function safeMemberName(name) {
+  return String(name || '').replace(/[\[\]<>\r\n]+/g, ' ').trim().slice(0, 40) || 'Member';
+}
+
+// Stable per-member UI color (hue from a hash of the memberId); lightness is
+// fixed so white text stays readable in both themes.
+function memberColor(memberId) {
+  let h = 0;
+  for (const c of String(memberId)) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return `hsl(${h % 360} 55% 42%)`;
+}
+
+async function loadShareMeta(share) {
+  const pk = share.profileKeys?.[String(share.manifest.epoch)];
+  if (!pk) return { memberNames: {}, deviceNames: {} };
+  return decryptManifestMeta(share.manifest.encryptedMeta, new Uint8Array(unb64(pk)), share.id, share.manifest.epoch);
+}
+async function loadShareMemberNames(share) { return (await loadShareMeta(share)).memberNames; }
+
+function messageHlcKey(m) { return m.hlc || `${m.createdAt}:0:`; }
+
+// Merges consecutive same-role turns (providers require alternation), labels
+// parallel assistant replies, and guarantees the sequence starts and ends
+// with a user turn. Input turns are already in HLC order with user turns
+// name-prefixed.
+function composeSharedHistory(turns) {
+  const merged = [];
+  for (const t of turns) {
+    const last = merged[merged.length - 1];
+    if (last && last.role === t.role) {
+      last.parts.push(t.content);
+      if (t.images) last.images.push(...t.images);
+    } else {
+      merged.push({ role: t.role, parts: [t.content], images: [...(t.images || [])] });
+    }
+  }
+  const out = merged.map(m => ({
+    role: m.role,
+    content: m.role === 'assistant' && m.parts.length > 1
+      ? m.parts.map((p, i) => `(parallel reply ${i + 1})\n${p}`).join('\n\n')
+      : m.parts.join('\n\n'),
+    ...(m.images.length ? { images: m.images } : {})
+  }));
+  if (out[0]?.role === 'assistant') out.unshift({ role: 'user', content: '(conversation continues)' });
+  if (out.length && out[out.length - 1].role === 'assistant') out.push({ role: 'user', content: '(no new input)' });
+  return out;
+}
+
+function buildSyncNote(lateMessages, nameOf) {
+  if (!lateMessages.length) return '';
+  const groups = new Map();
+  for (const m of lateMessages) {
+    const who = nameOf(m.authorMemberId);
+    const label = m.role === 'assistant' ? `AI reply (requested by ${who})` : who;
+    const g = groups.get(label) || { n: 0, from: m.createdAt, to: m.createdAt, synced: m.syncedAt };
+    g.n++;
+    g.from = Math.min(g.from, m.createdAt);
+    g.to = Math.max(g.to, m.createdAt);
+    g.synced = Math.max(g.synced, m.syncedAt);
+    groups.set(label, g);
+  }
+  const lines = [...groups].map(([label, g]) =>
+    `- ${g.n} turn${g.n > 1 ? 's' : ''} from ${label}, written ${fmtUTC(g.from)} – ${fmtUTC(g.to)}, synced ${fmtUTC(g.synced)}`);
+  return `<sync_note>\nThese turns arrived late (written in parallel; neighbouring replies did not see them):\n${lines.join('\n')}\n</sync_note>`;
+}
 
 /* ---------------------------------------------------------------------- */
 /* Utility-model prompts (segment summaries, merges, digests)               */
@@ -1375,7 +1640,7 @@ function buildDocsBlock(files) {
 /* ---------------------------------------------------------------------- */
 // Any object key ending in one of these suffixes is treated as a secret:
 // stripped on export, ignored on import, always preserved locally. Keep this
-// pattern in sync with plans/architecture.md when adding new secret-bearing
+// pattern in sync with docs/architecture.md §8.1 when adding new secret-bearing
 // fields (e.g. future MCP server tokens/headers).
 const SECRET_KEY_PATTERN = /(apikey|token|secret|password|authorization)$/i;
 
@@ -1453,10 +1718,27 @@ db.version(4).stores({
   vault: 'key',
   images: 'id, chatId, messageId'
 });
+db.version(5).stores({
+  chats: 'id, updatedAt, isPinned, profileId',
+  messages: 'id, chatId, createdAt',
+  settings: 'key',
+  files: 'id, chatId, hash',
+  profiles: 'id, updatedAt, shareId',
+  memories: 'id, chatId, createdAt, category, pinned',
+  segments: 'id, chatId, toAt',
+  digests: 'id, chatId',
+  vault: 'key',
+  images: 'id, chatId, messageId',
+  identity: 'key',
+  shares: 'id, profileId',
+  syncState: 'shareId',
+  outbox: 'id, shareId, createdAt',
+  tombstones: 'id, shareId, hlc'
+});
 
 /* ---------------------------------------------------------------------- */
 /* Encryption: primitives, keyring, record envelope, data-access layer     */
-/* See plans/encryption.md for the full design.                            */
+/* See docs/encryption.md for the full design.                             */
 /* ---------------------------------------------------------------------- */
 const PBKDF2_ITERATIONS = 600000;
 const KDF_ALG = 'PBKDF2-SHA256';
@@ -1665,17 +1947,26 @@ async function detectVaultState() {
 
 /* ---- Record envelope: plaintext index fields + one AES-GCM blob for the rest ---- */
 const PLAIN_FIELDS = {
-  chats: ['id', 'createdAt', 'updatedAt', 'isPinned', 'profileId'],
-  messages: ['id', 'chatId', 'createdAt', 'updatedAt'],
-  files: ['id', 'chatId', 'hash', 'createdAt', 'updatedAt'],
-  profiles: ['id', 'createdAt', 'updatedAt'],
-  memories: ['id', 'chatId', 'createdAt', 'updatedAt', 'category', 'pinned'],
+  chats: ['id', 'createdAt', 'updatedAt', 'isPinned', 'profileId', 'hlc'],
+  messages: ['id', 'chatId', 'createdAt', 'updatedAt', 'hlc'],
+  files: ['id', 'chatId', 'hash', 'createdAt', 'updatedAt', 'hlc'],
+  profiles: ['id', 'createdAt', 'updatedAt', 'shareId', 'hlc'],
+  memories: ['id', 'chatId', 'createdAt', 'updatedAt', 'category', 'pinned', 'hlc'],
   segments: ['id', 'chatId', 'toAt', 'createdAt', 'updatedAt'],
   digests: ['id', 'chatId', 'updatedAt'],
-  images: ['id', 'chatId', 'messageId', 'createdAt', 'updatedAt'],
-  settings: ['key', 'updatedAt']
+  images: ['id', 'chatId', 'messageId', 'createdAt', 'updatedAt', 'hlc'],
+  settings: ['key', 'updatedAt'],
+  identity: ['key'],
+  shares: ['id', 'profileId', 'updatedAt'],
+  syncState: ['shareId', 'updatedAt'],
+  outbox: ['id', 'shareId', 'createdAt'],
+  tombstones: ['id', 'table', 'recordId', 'hlc', 'shareId']
 };
 const SETTINGS_PLAINTEXT_KEYS = new Set(['theme']);
+
+// Tables excluded from export/import and (future) sync: device-local or
+// transport-scoped state with no portable meaning across instances.
+const LOCAL_ONLY_TABLES = ['vault', 'identity', 'syncState', 'outbox'];
 
 function primaryKeyName(table) { return db.table(table).schema.primKey.name; }
 
@@ -1709,6 +2000,86 @@ async function open(table, stored) {
   return { ...plain, ...decrypted };
 }
 
+/* ---- Shared-profile sync capture: HLC stamping, outbox append, owner-only
+   tombstones. A no-op while no `shares` row exists — every lookup below
+   resolves to null. See docs/sharing.md §4. ---- */
+const SYNCED_TABLES = ['profiles', 'chats', 'messages', 'memories', 'files', 'images'];
+
+// profileId -> shareId|null, chatId -> profileId|null — refreshed on every
+// write/delete of the owning row so lookups never see stale routing.
+const PROFILE_SHARE_CACHE = new Map();
+const CHAT_PROFILE_CACHE = new Map();
+function cacheChatProfileId(chatId, profileId) { if (chatId) CHAT_PROFILE_CACHE.set(chatId, profileId || null); }
+function cacheProfileShareId(profileId, shareId) { if (profileId) PROFILE_SHARE_CACHE.set(profileId, shareId || null); }
+function invalidateChatProfileCache(chatId) { CHAT_PROFILE_CACHE.delete(chatId); }
+function invalidateProfileShareCache(profileId) { PROFILE_SHARE_CACHE.delete(profileId); }
+
+// Raw (undecrypted) row reads — profileId/chatId/shareId are always
+// plaintext index fields (PLAIN_FIELDS), so no decryption is needed here.
+async function resolveProfileShareId(profileId) {
+  if (!profileId) return null;
+  if (PROFILE_SHARE_CACHE.has(profileId)) return PROFILE_SHARE_CACHE.get(profileId);
+  const profile = await db.table('profiles').get(profileId);
+  const shareId = profile?.shareId || null;
+  cacheProfileShareId(profileId, shareId);
+  return shareId;
+}
+async function resolveChatShareId(chatId) {
+  if (!chatId) return null;
+  if (!CHAT_PROFILE_CACHE.has(chatId)) {
+    const chat = await db.table('chats').get(chatId);
+    cacheChatProfileId(chatId, chat?.profileId || null);
+  }
+  return resolveProfileShareId(CHAT_PROFILE_CACHE.get(chatId));
+}
+// Works on both raw stored envelope rows and plain in-memory (pre-seal)
+// records — both expose the same plaintext routing fields at the top level.
+async function resolveRowShareId(table, row) {
+  if (table === 'profiles') return row.shareId || null;
+  if (table === 'chats') return resolveProfileShareId(row.profileId);
+  return resolveChatShareId(row.chatId); // messages, memories, files, images
+}
+
+// In-memory monotonic HLC clock (`wallMs:counter:deviceId`). Resets on page
+// load — acceptable since wall-clock time already dominates ordering across
+// reloads.
+let hlcWallMs = 0, hlcCounter = 0;
+function nextHlc(deviceId) {
+  const now = Date.now();
+  if (now > hlcWallMs) { hlcWallMs = now; hlcCounter = 0; } else { hlcCounter++; }
+  return `${hlcWallMs}:${hlcCounter}:${deviceId}`;
+}
+
+async function appendOutboxOp(op) {
+  if (!op) return;
+  await db.table('outbox').add(await seal('outbox', op));
+  requestSyncPush(op.shareId);
+}
+
+// Single capture choke point for every put (dbAdd/dbPut/dbPatch + cascades).
+// Mutates `record` in place (stamps hlc, and authorMemberId/authorDeviceId
+// for brand-new records only — edits preserve the original author) and
+// returns the outbox op to append, or null when the record isn't part of an
+// active share. Always refreshes the chats/profiles routing caches.
+async function prepareWriteCapture(table, record, isNew) {
+  if (table === 'chats') cacheChatProfileId(record.id, record.profileId);
+  else if (table === 'profiles') cacheProfileShareId(record.id, record.shareId);
+  if (!SYNCED_TABLES.includes(table)) return null;
+  const shareId = await resolveRowShareId(table, record);
+  if (!shareId) return null;
+  const identity = await getIdentity();
+  if (!identity) return null;
+  record.hlc = nextHlc(identity.deviceId);
+  // authorMemberId/authorDeviceId are stamped on all synced
+  // tables except `profiles` (profile edits are owner-only).
+  if (isNew && table !== 'profiles') {
+    record.authorMemberId = identity.memberId;
+    if (table === 'messages') record.authorDeviceId = identity.deviceId;
+  }
+  const { syncedAt, ...data } = record; // `syncedAt` is local-only (late-block marker), never sent
+  return { id: crypto.randomUUID(), shareId, table, op: 'put', recordId: record.id, data, hlc: record.hlc, createdAt: Date.now() };
+}
+
 /* ---- Data-access layer: every read/write of chat content goes through here ---- */
 async function dbGet(table, key) { return open(table, await db.table(table).get(key)); }
 async function dbBulkGet(table, keys) {
@@ -1728,17 +2099,1452 @@ async function dbToArray(table) {
   const rows = await db.table(table).toArray();
   return Promise.all(rows.map(r => open(table, r)));
 }
-async function dbAdd(table, record) { return db.table(table).add(await seal(table, record)); }
-async function dbBulkAdd(table, records) { return db.table(table).bulkAdd(await Promise.all(records.map(r => seal(table, r)))); }
-async function dbPut(table, record) { return db.table(table).put(await seal(table, record)); }
-async function dbBulkPut(table, records) { return db.table(table).bulkPut(await Promise.all(records.map(r => seal(table, r)))); }
-// For modify() calls that only ever touch declared plaintext fields (no decryption needed).
-async function dbUpdatePlainWhere(table, index, value, changes) {
+async function dbAdd(table, record) {
+  const op = await prepareWriteCapture(table, record, true);
+  const result = await db.table(table).add(await seal(table, record));
+  await appendOutboxOp(op);
+  return result;
+}
+async function dbBulkAdd(table, records) {
+  const ops = [];
+  for (const r of records) ops.push(await prepareWriteCapture(table, r, true));
+  const result = await db.table(table).bulkAdd(await Promise.all(records.map(r => seal(table, r))));
+  for (const op of ops) await appendOutboxOp(op);
+  return result;
+}
+async function dbPut(table, record) {
+  const op = await prepareWriteCapture(table, record, false);
+  const result = await db.table(table).put(await seal(table, record));
+  await appendOutboxOp(op);
+  return result;
+}
+async function dbBulkPut(table, records) {
+  const ops = [];
+  for (const r of records) ops.push(await prepareWriteCapture(table, r, false));
+  const result = await db.table(table).bulkPut(await Promise.all(records.map(r => seal(table, r))));
+  for (const op of ops) await appendOutboxOp(op);
+  return result;
+}
+// get -> open -> merge -> seal -> put, with capture applied to the merged record.
+async function dbPatch(table, id, changes) {
+  const existing = await dbGet(table, id);
+  if (!existing) throw new Error(`dbPatch: record not found for "${table}" id="${id}"`);
+  const merged = { ...existing, ...changes };
+  const op = await prepareWriteCapture(table, merged, false);
+  const result = await db.table(table).put(await seal(table, merged));
+  await appendOutboxOp(op);
+  return result;
+}
+// Bulk variant for `.modify()`-style updates that only ever touch declared
+// plaintext fields (no decryption needed) — e.g. unassigning every chat of a
+// deleted profile. Capture still applies per matched row (own hlc/outbox op).
+async function dbPatchWhere(table, index, value, changes) {
   const plainFields = PLAIN_FIELDS[table] || ['id', 'updatedAt'];
   for (const k of Object.keys(changes)) {
-    if (!plainFields.includes(k)) throw new Error(`dbUpdatePlainWhere: "${k}" is not a plaintext field on "${table}"`);
+    if (!plainFields.includes(k)) throw new Error(`dbPatchWhere: "${k}" is not a plaintext field on "${table}"`);
   }
-  return db.table(table).where(index).equals(value).modify(changes);
+  const pk = primaryKeyName(table);
+  const rows = await db.table(table).where(index).equals(value).toArray();
+  const ops = [];
+  const hlcById = new Map();
+  for (const row of rows) {
+    const merged = { ...(await open(table, row)), ...changes };
+    const op = await prepareWriteCapture(table, merged, false);
+    if (op) hlcById.set(row[pk], merged.hlc);
+    ops.push(op);
+  }
+  await db.table(table).where(index).equals(value).modify(row => {
+    Object.assign(row, changes);
+    const hlc = hlcById.get(row[pk]);
+    if (hlc) row.hlc = hlc;
+  });
+  for (const op of ops) await appendOutboxOp(op);
+}
+// Owner-only tombstone + outbox delete op when the record belongs to an
+// active share (hard-guarded); plain local
+// delete otherwise.
+async function dbDelete(table, id) {
+  let tombstone = null, op = null;
+  if (SYNCED_TABLES.includes(table)) {
+    const row = await db.table(table).get(id);
+    const shareId = row ? await resolveRowShareId(table, row) : null;
+    if (shareId) {
+      const identity = await getIdentity();
+      if (!identity) throw new Error('Device identity required to delete records in a shared profile');
+      const share = await dbGet('shares', shareId);
+      if (!share || share.role !== 'owner') throw new Error('Only the share owner can delete records from a shared profile');
+      const hlc = nextHlc(identity.deviceId);
+      tombstone = { id: `${table}:${id}`, table, recordId: id, hlc, shareId };
+      op = { id: crypto.randomUUID(), shareId, table, op: 'delete', recordId: id, data: null, hlc, createdAt: Date.now() };
+    }
+    if (table === 'chats') invalidateChatProfileCache(id);
+    if (table === 'profiles') invalidateProfileShareCache(id);
+  }
+  const result = await db.table(table).delete(id);
+  if (tombstone) await dbPut('tombstones', tombstone);
+  await appendOutboxOp(op);
+  return result;
+}
+
+/* ---- Device identity: per-device Ed25519 (sign) + X25519 (kex) keypair ----
+   Lazily generated on first visit to Settings → My identity (or share
+   start/join). Requires password mode. Private keys
+   are exported and stored through the normal seal()/open() envelope
+   (encrypted at rest like every other table, PLAIN_FIELDS.identity=['key']);
+   re-imported as CryptoKey on demand by whatever later needs to sign/derive.
+   See docs/sharing.md §2. */
+let ED25519_SUPPORTED = null;
+async function detectEd25519Support() {
+  if (ED25519_SUPPORTED !== null) return ED25519_SUPPORTED;
+  try {
+    const kp = await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify']);
+    await crypto.subtle.sign('Ed25519', kp.privateKey, new Uint8Array(1));
+    ED25519_SUPPORTED = true;
+  } catch {
+    ED25519_SUPPORTED = false;
+  }
+  return ED25519_SUPPORTED;
+}
+
+function guessDeviceName() {
+  const ua = navigator.userAgent;
+  const browser = /Edg\//.test(ua) ? 'Edge' : /Chrome\//.test(ua) ? 'Chrome' : /Firefox\//.test(ua) ? 'Firefox' : /Safari\//.test(ua) ? 'Safari' : 'Browser';
+  const os = /iPhone|iPad|iPod/.test(ua) ? 'iOS' : /Android/.test(ua) ? 'Android' : /Mac/.test(ua) ? 'Mac' : /Windows/.test(ua) ? 'Windows' : /Linux/.test(ua) ? 'Linux' : 'Device';
+  return `${browser} on ${os}`;
+}
+
+async function getIdentity() { return dbGet('identity', 'self'); }
+
+async function generateDeviceIdentity(memberName, deviceName) {
+  const signKp = await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify']);
+  const kexKp = await crypto.subtle.generateKey({ name: 'X25519' }, true, ['deriveBits']);
+  const [signPub, signPriv, kexPub, kexPriv] = await Promise.all([
+    crypto.subtle.exportKey('raw', signKp.publicKey),
+    crypto.subtle.exportKey('pkcs8', signKp.privateKey),
+    crypto.subtle.exportKey('raw', kexKp.publicKey),
+    crypto.subtle.exportKey('pkcs8', kexKp.privateKey)
+  ]);
+  const record = {
+    key: 'self',
+    memberId: crypto.randomUUID(),
+    deviceId: crypto.randomUUID(),
+    memberName, deviceName,
+    signPub: b64(signPub), signPriv: b64(signPriv),
+    kexPub: b64(kexPub), kexPriv: b64(kexPriv),
+    createdAt: Date.now()
+  };
+  await dbAdd('identity', record);
+  return record;
+}
+
+async function updateIdentityNames(memberName, deviceName) {
+  const existing = await getIdentity();
+  if (!existing) throw new Error('No identity to update');
+  const updated = { ...existing, memberName, deviceName };
+  await dbPut('identity', updated);
+  return updated;
+}
+
+/* ---- Mailbox: signed HTTP client for the PHP sync-server. Pure transport —
+   no share/sync-engine logic. Every route except `postJoin` is Ed25519-signed
+   per docs/sharing.md §8.3: `signer = { keyId, privateKey }`, where
+   `keyId` is the base64url (unpadded) device/owner public key matching
+   `X-Calyx-Key`, and `privateKey` an Ed25519 CryptoKey. See §8.2. ---- */
+class MailboxError extends Error {
+  constructor(status, code, message) {
+    super(message || code);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+const MAILBOX_MAX_RETRIES = 3;
+const MAILBOX_BASE_DELAY_MS = 500;
+const MAILBOX_RETRY_STATUSES = new Set([429, 500, 502, 503, 504]);
+
+function mailboxSleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+function mailboxBackoffMs(attempt) { return MAILBOX_BASE_DELAY_MS * 2 ** attempt + Math.random() * 100; }
+// Standard base64 (as produced by b64()) -> base64url, unpadded — the
+// alphabet/padding server expects for key ids, nonces and signatures.
+function toB64Url(std) { return std.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
+
+async function sha256Hex(bytes) {
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+// Canonical string + headers per docs/sharing.md §8.3: METHOD\nPATH\nQUERY\nTS\nNONCE\nSHA256(BODY)-hex.
+// Recomputed fresh on every call (fresh ts+nonce) so a retried request never
+// reuses a nonce the server already consumed.
+async function signMailboxRequest(signer, method, path, query, bodyBytes) {
+  const ts = String(Date.now());
+  const nonce = toB64Url(b64(randomBytes(18)));
+  const bodyHashHex = await sha256Hex(bodyBytes);
+  const message = [method, path, query, ts, nonce, bodyHashHex].join('\n');
+  const sig = await crypto.subtle.sign('Ed25519', signer.privateKey, new TextEncoder().encode(message));
+  return { 'X-Calyx-Key': signer.keyId, 'X-Calyx-Ts': ts, 'X-Calyx-Nonce': nonce, 'X-Calyx-Sig': toB64Url(b64(sig)) };
+}
+
+// Retries network errors and 429/5xx (exponential backoff + jitter, up to
+// MAILBOX_MAX_RETRIES attempts); any other 4xx fails immediately. `buildRequest`
+// is called fresh on every attempt so signatures are never reused across retries.
+async function mailboxFetch(buildRequest) {
+  let attempt = 0;
+  for (;;) {
+    const { url, init } = await buildRequest();
+    let res;
+    try {
+      res = await fetch(url, init);
+    } catch (err) {
+      if (attempt >= MAILBOX_MAX_RETRIES) throw new MailboxError(0, 'network_error', err.message);
+      await mailboxSleep(mailboxBackoffMs(attempt)); attempt++; continue;
+    }
+    if (res.ok) return res;
+    if (MAILBOX_RETRY_STATUSES.has(res.status) && attempt < MAILBOX_MAX_RETRIES) {
+      await mailboxSleep(mailboxBackoffMs(attempt)); attempt++; continue;
+    }
+    let code = 'http_error';
+    try { code = (await res.json()).error || code; } catch { /* non-JSON error body */ }
+    throw new MailboxError(res.status, code);
+  }
+}
+
+async function mailboxRequest(serverUrl, { method, path, query = '', signer, bodyBytes = null, contentType = null, extraHeaders = {} }) {
+  const url = serverUrl.replace(/\/+$/, '') + path + (query ? '?' + query : '');
+  const bytes = bodyBytes || new Uint8Array(0);
+  return mailboxFetch(async () => {
+    const headers = { ...extraHeaders };
+    if (bodyBytes && contentType) headers['Content-Type'] = contentType;
+    if (signer) Object.assign(headers, await signMailboxRequest(signer, method, path, query, bytes));
+    return { url, init: { method, headers, body: bodyBytes ? bytes : undefined } };
+  });
+}
+
+function jsonBytes(obj) { return new TextEncoder().encode(JSON.stringify(obj)); }
+
+// One instance per share's configured server URL. Methods mirror the route
+// table in docs/sharing.md §8.2 one-to-one.
+function createMailbox(serverUrl) {
+  async function requestJson(opts) {
+    const res = await mailboxRequest(serverUrl, opts);
+    const text = await res.text();
+    return text ? JSON.parse(text) : {};
+  }
+  return {
+    createShare: (manifest, createSecret, signer) => requestJson({
+      method: 'POST', path: '/shares', signer, contentType: 'application/json',
+      bodyBytes: jsonBytes({ manifest, createSecret })
+    }),
+    getManifest: (shareId, signer) => requestJson({ method: 'GET', path: `/shares/${shareId}/manifest`, signer }),
+    putManifest: (shareId, manifest, signer) => requestJson({
+      method: 'PUT', path: `/shares/${shareId}/manifest`, signer, contentType: 'application/json',
+      bodyBytes: jsonBytes({ manifest })
+    }),
+    postBatch: (shareId, ciphertextBytes, deviceSeq, signer) => requestJson({
+      method: 'POST', path: `/shares/${shareId}/batches`, signer,
+      bodyBytes: ciphertextBytes, contentType: 'application/octet-stream',
+      extraHeaders: { 'X-Calyx-Device-Seq': String(deviceSeq) }
+    }),
+    getBatches: async (shareId, since, limit, signer) => {
+      const query = `since=${encodeURIComponent(since)}` + (limit ? `&limit=${encodeURIComponent(limit)}` : '');
+      const result = await requestJson({ method: 'GET', path: `/shares/${shareId}/batches`, query, signer });
+      return { cursor: result.cursor, batches: (result.batches || []).map(b => ({ ...b, data: unb64(b.data) })) };
+    },
+    postAck: (shareId, cursor, signer) => requestJson({
+      method: 'POST', path: `/shares/${shareId}/ack`, signer, contentType: 'application/json',
+      bodyBytes: jsonBytes({ cursor })
+    }),
+    putSnapshot: (shareId, snapshotBytes, coversUpToSeq, signer) => requestJson({
+      method: 'PUT', path: `/shares/${shareId}/snapshot`, signer,
+      bodyBytes: snapshotBytes, contentType: 'application/octet-stream',
+      extraHeaders: { 'X-Calyx-Snapshot-Seq': String(coversUpToSeq) }
+    }),
+    getSnapshot: async (shareId, signer) => {
+      try {
+        const res = await mailboxRequest(serverUrl, { method: 'GET', path: `/shares/${shareId}/snapshot`, signer });
+        return {
+          data: await res.arrayBuffer(),
+          coversUpToSeq: Number(res.headers.get('X-Calyx-Snapshot-Seq') || 0),
+          uploadedAt: Number(res.headers.get('X-Calyx-Uploaded-At') || 0)
+        };
+      } catch (err) {
+        if (err instanceof MailboxError && err.code === 'no_snapshot') return null;
+        throw err;
+      }
+    },
+    postInvite: (shareId, secretHash, expiresInSeconds, signer) => requestJson({
+      method: 'POST', path: `/shares/${shareId}/invites`, signer, contentType: 'application/json',
+      bodyBytes: jsonBytes({ secretHash, expiresInSeconds })
+    }),
+    // Unsigned — gated by the invite secret only (server leaves this route open).
+    postJoin: (shareId, payload) => requestJson({
+      method: 'POST', path: `/shares/${shareId}/joins`, contentType: 'application/json',
+      bodyBytes: jsonBytes(payload)
+    }),
+    getJoins: (shareId, signer) => requestJson({ method: 'GET', path: `/shares/${shareId}/joins`, signer }),
+    deleteJoins: (shareId, joinId, signer) => requestJson({
+      method: 'DELETE', path: `/shares/${shareId}/joins`, signer,
+      query: joinId ? `id=${encodeURIComponent(joinId)}` : ''
+    }),
+    deleteShare: (shareId, signer) => requestJson({ method: 'DELETE', path: `/shares/${shareId}`, signer })
+  };
+}
+
+/* ---- Share crypto: profile-key epochs, per-device wrap, owner key,
+   manifest sign/verify, batch seal/sign/verify. Pure crypto/codec module —
+   no `shares`-table I/O, no sync-engine wiring. See docs/sharing.md §2, §4.
+
+   Encoding convention: keys at rest locally (identity table, future
+   `shares` row) use standard base64 (b64/unb64), matching generateDeviceIdentity.
+   Keys that cross into a manifest or the wire (ownerPub, signPub, kexPub,
+   wraps[deviceId], manifest.sig) use base64url-unpadded (rawToB64Url/
+   b64UrlToRaw), matching the server's PUBKEY_RE/validation in index.php.
+
+   Batch frame (binary, posted as the opaque body of POST .../batches):
+     [1B version=1][4B epoch BE][32B deviceSignPub raw][64B Ed25519 sig]
+     [12B AES-GCM iv][ciphertext...]
+   Signature covers version‖epoch‖signPub‖iv‖ciphertext. AES-GCM AAD =
+   `shareId|deviceId|deviceSeq|epoch`. Plaintext = gzip(NDJSON ops). Batches
+   are always device-signed (never the bare owner key — the PHP server
+   rejects owner-key batch posts); "owner-authored" ops are recognized by
+   the signer's member *role* (resolveManifestSigner) being 'owner', not by
+   a second signature. ---- */
+
+async function gzipBytes(bytes) {
+  assertStreamingCompressionSupported();
+  const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream('gzip'));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+async function gunzipBytes(bytes) {
+  assertStreamingCompressionSupported();
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+// base64url (unpadded) <-> standard base64 <-> raw bytes.
+function fromB64Url(s) {
+  let out = s.replace(/-/g, '+').replace(/_/g, '/');
+  while (out.length % 4) out += '=';
+  return out;
+}
+function rawToB64Url(buf) { return toB64Url(b64(buf)); }
+function b64UrlToRaw(str) { return new Uint8Array(unb64(fromB64Url(str))); }
+
+async function importSignPrivateKeyRaw(rawPkcs8) { return crypto.subtle.importKey('pkcs8', rawPkcs8, { name: 'Ed25519' }, false, ['sign']); }
+async function importSignPublicKeyRaw(rawPub) { return crypto.subtle.importKey('raw', rawPub, { name: 'Ed25519' }, false, ['verify']); }
+async function importKexPrivateKeyRaw(rawPkcs8) { return crypto.subtle.importKey('pkcs8', rawPkcs8, { name: 'X25519' }, false, ['deriveBits']); }
+async function importKexPublicKeyRaw(rawPub) { return crypto.subtle.importKey('raw', rawPub, { name: 'X25519' }, false, []); }
+
+// Owner key (Ed25519, per share). Stored like device identity keys (standard
+// base64); converted to base64url only when placed into a manifest.
+async function generateOwnerKeypair() {
+  const kp = await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify']);
+  const [pub, priv] = await Promise.all([
+    crypto.subtle.exportKey('raw', kp.publicKey),
+    crypto.subtle.exportKey('pkcs8', kp.privateKey)
+  ]);
+  return { pub: b64(pub), priv: b64(priv) };
+}
+
+// Profile key PK (AES-256, per epoch).
+function generateProfileKeyBytes() { return randomBytes(32); }
+async function importProfileKey(rawBytes) { return crypto.subtle.importKey('raw', rawBytes, 'AES-GCM', false, ['encrypt', 'decrypt']); }
+
+// Deterministic (sorted-key) JSON stringify, used so manifest signatures are
+// verifiable independent of client key-insertion order.
+function canonicalJson(value) {
+  if (Array.isArray(value)) return '[' + value.map(canonicalJson).join(',') + ']';
+  if (value && typeof value === 'object') {
+    return '{' + Object.keys(value).sort().map(k => JSON.stringify(k) + ':' + canonicalJson(value[k])).join(',') + '}';
+  }
+  return JSON.stringify(value);
+}
+
+// Signs every manifest field except `sig` itself with the owner key (standard
+// base64, as generated by generateOwnerKeypair). Returns a new manifest object.
+async function signManifest(manifest, ownerSignPrivB64) {
+  const { sig, ...unsigned } = manifest;
+  const priv = await importSignPrivateKeyRaw(new Uint8Array(unb64(ownerSignPrivB64)));
+  const sigBytes = await crypto.subtle.sign('Ed25519', priv, new TextEncoder().encode(canonicalJson(unsigned)));
+  return { ...unsigned, sig: rawToB64Url(sigBytes) };
+}
+
+// Verifies manifest.sig against manifest.ownerPub (both base64url, as stored
+// in the manifest). Returns false (never throws) on any malformed input.
+async function verifyManifestSignature(manifest) {
+  if (!manifest || typeof manifest.sig !== 'string' || typeof manifest.ownerPub !== 'string') return false;
+  try {
+    const { sig, ...unsigned } = manifest;
+    const pub = await importSignPublicKeyRaw(b64UrlToRaw(manifest.ownerPub));
+    return await crypto.subtle.verify('Ed25519', pub, b64UrlToRaw(sig), new TextEncoder().encode(canonicalJson(unsigned)));
+  } catch {
+    return false;
+  }
+}
+
+// Resolves a raw Ed25519 public key (as embedded in a batch frame, or decoded
+// from a request's X-Calyx-Key) against a verified manifest. Mirrors the PHP
+// resolveSigner(). Returns null for an unknown key.
+function resolveManifestSigner(manifest, signPubRaw) {
+  const signPubB64Url = rawToB64Url(signPubRaw);
+  if (manifest.ownerPub === signPubB64Url) return { role: 'owner', memberId: null, deviceId: null };
+  for (const member of manifest.members) {
+    for (const device of member.devices) {
+      if (device.signPub === signPubB64Url) return { role: member.role, memberId: member.memberId, deviceId: device.deviceId };
+    }
+  }
+  return null;
+}
+
+// Wraps the profile key for one device via ephemeral X25519 ECDH + HKDF-SHA256
+// (info "calyx-share-wrap-v1") + AES-GCM. Reuses the vault's generic
+// importMasterSecret/deriveFromMaster (HKDF is HKDF regardless of input).
+// Returns base64url(ephemeralKexPub(32B) ‖ iv(12B) ‖ ciphertext) for
+// manifest.wraps[deviceId]. deviceKexPubB64Url comes from the manifest.
+async function wrapProfileKeyForDevice(profileKeyBytes, deviceId, deviceKexPubB64Url) {
+  const deviceKexPub = await importKexPublicKeyRaw(b64UrlToRaw(deviceKexPubB64Url));
+  const ephemeral = await crypto.subtle.generateKey({ name: 'X25519' }, true, ['deriveBits']);
+  const sharedSecret = await crypto.subtle.deriveBits({ name: 'X25519', public: deviceKexPub }, ephemeral.privateKey, 256);
+  const wrapKey = await deriveFromMaster(await importMasterSecret(new Uint8Array(sharedSecret)), 'calyx-share-wrap-v1', 'AES-GCM');
+  const ephemeralPubRaw = new Uint8Array(await crypto.subtle.exportKey('raw', ephemeral.publicKey));
+  const iv = randomBytes(12);
+  const aad = new TextEncoder().encode(`share-wrap|${deviceId}`);
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: aad }, wrapKey, profileKeyBytes));
+  return toB64Url(b64(concatBytes(ephemeralPubRaw, iv, ct)));
+}
+
+// Inverse of wrapProfileKeyForDevice. deviceKexPrivB64 is the local device's
+// own kex private key (standard base64, from the `identity` table).
+async function unwrapProfileKeyForDevice(wrappedB64Url, deviceId, deviceKexPrivB64) {
+  const raw = b64UrlToRaw(wrappedB64Url);
+  const ephemeralPubRaw = raw.slice(0, 32), iv = raw.slice(32, 44), ct = raw.slice(44);
+  const deviceKexPriv = await importKexPrivateKeyRaw(new Uint8Array(unb64(deviceKexPrivB64)));
+  const ephemeralPub = await importKexPublicKeyRaw(ephemeralPubRaw);
+  const sharedSecret = await crypto.subtle.deriveBits({ name: 'X25519', public: ephemeralPub }, deviceKexPriv, 256);
+  const wrapKey = await deriveFromMaster(await importMasterSecret(new Uint8Array(sharedSecret)), 'calyx-share-wrap-v1', 'AES-GCM');
+  const aad = new TextEncoder().encode(`share-wrap|${deviceId}`);
+  return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv, additionalData: aad }, wrapKey, ct));
+}
+
+const BATCH_FRAME_VERSION = 1;
+const BATCH_HEADER_LEN = 1 + 4 + 32 + 64 + 12; // version + epoch + signPub + sig + iv
+
+// Seals one batch of outbox ops: gzip(NDJSON) -> AES-GCM with the epoch's
+// profile key -> Ed25519-signed by the posting device. signPrivB64/signPubB64
+// are the device identity's own keys (standard base64).
+async function sealBatch(ops, { shareId, deviceId, deviceSeq, epoch, profileKeyBytes, signPrivB64, signPubB64 }) {
+  const compressed = await gzipBytes(new TextEncoder().encode(ops.map(op => JSON.stringify(op)).join('\n')));
+  const profileKey = await importProfileKey(profileKeyBytes);
+  const iv = randomBytes(12);
+  const aad = new TextEncoder().encode(`${shareId}|${deviceId}|${deviceSeq}|${epoch}`);
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: aad }, profileKey, compressed));
+  const signPubRaw = new Uint8Array(unb64(signPubB64));
+  const header = concatBytes(new Uint8Array([BATCH_FRAME_VERSION]), u32be(epoch), signPubRaw);
+  const signPriv = await importSignPrivateKeyRaw(new Uint8Array(unb64(signPrivB64)));
+  const sig = new Uint8Array(await crypto.subtle.sign('Ed25519', signPriv, concatBytes(header, iv, ct)));
+  return concatBytes(header, sig, iv, ct);
+}
+
+// Verifies + decrypts a batch frame. `deviceId`/`deviceSeq` are the values
+// the server attached to this batch (from GET .../batches) and must match
+// the frame's embedded signer, preventing a relay from reattributing a
+// batch to the wrong device slot. getProfileKeyBytesForEpoch(epoch) is an
+// async resolver (caller-supplied — this module does not read `shares`).
+// Returns { ops, role, memberId } for the sync engine's op-validation.
+async function openBatch(frame, { shareId, deviceId, deviceSeq, manifest, getProfileKeyBytesForEpoch }) {
+  if (frame.length < BATCH_HEADER_LEN) throw new Error('Malformed batch frame');
+  if (frame[0] !== BATCH_FRAME_VERSION) throw new Error('Unsupported batch version');
+  const epoch = new DataView(frame.buffer, frame.byteOffset + 1, 4).getUint32(0);
+  const signPubRaw = frame.slice(5, 37), sig = frame.slice(37, 101), iv = frame.slice(101, 113), ct = frame.slice(113);
+
+  const signer = resolveManifestSigner(manifest, signPubRaw);
+  if (!signer || signer.deviceId !== deviceId) throw new Error('Batch signer does not match claimed device');
+
+  const pubKey = await importSignPublicKeyRaw(signPubRaw);
+  const valid = await crypto.subtle.verify('Ed25519', pubKey, sig, concatBytes(frame.slice(0, 37), iv, ct));
+  if (!valid) throw new Error('Invalid batch signature');
+
+  const profileKeyBytes = await getProfileKeyBytesForEpoch(epoch);
+  if (!profileKeyBytes) throw new Error(`No profile key available for epoch ${epoch}`);
+  const profileKey = await importProfileKey(profileKeyBytes);
+  const aad = new TextEncoder().encode(`${shareId}|${deviceId}|${deviceSeq}|${epoch}`);
+  const pt = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv, additionalData: aad }, profileKey, ct));
+  const ndjson = new TextDecoder().decode(await gunzipBytes(pt));
+  const opsOut = ndjson.split('\n').filter(Boolean).map(line => JSON.parse(line));
+  return { ops: opsOut, role: signer.role, memberId: signer.memberId };
+}
+
+// Seals/opens a profile snapshot: same binary frame as a batch (version,
+// epoch, signer pubkey, Ed25519 sig, AES-GCM iv+ciphertext over the profile
+// key) but AAD binds `shareId|coversUpToSeq|epoch` instead of a per-device
+// sequence, since a snapshot has no device/seq of its own. Plaintext is the
+// gzip NDJSON produced by generateSnapshotLines (docs/sharing.md §4
+// "Snapshot"). Unlike openBatch, there is no deviceId/deviceSeq to
+// cross-check — the server's GET snapshot response carries none.
+async function sealSnapshot(ndjsonText, { shareId, coversUpToSeq, epoch, profileKeyBytes, signPrivB64, signPubB64 }) {
+  const compressed = await gzipBytes(new TextEncoder().encode(ndjsonText));
+  const profileKey = await importProfileKey(profileKeyBytes);
+  const iv = randomBytes(12);
+  const aad = new TextEncoder().encode(`${shareId}|${coversUpToSeq}|${epoch}`);
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: aad }, profileKey, compressed));
+  const signPubRaw = new Uint8Array(unb64(signPubB64));
+  const header = concatBytes(new Uint8Array([BATCH_FRAME_VERSION]), u32be(epoch), signPubRaw);
+  const signPriv = await importSignPrivateKeyRaw(new Uint8Array(unb64(signPrivB64)));
+  const sig = new Uint8Array(await crypto.subtle.sign('Ed25519', signPriv, concatBytes(header, iv, ct)));
+  return concatBytes(header, sig, iv, ct);
+}
+
+async function openSnapshot(frame, { shareId, coversUpToSeq, manifest, getProfileKeyBytesForEpoch }) {
+  if (frame.length < BATCH_HEADER_LEN) throw new Error('Malformed snapshot frame');
+  if (frame[0] !== BATCH_FRAME_VERSION) throw new Error('Unsupported snapshot version');
+  const epoch = new DataView(frame.buffer, frame.byteOffset + 1, 4).getUint32(0);
+  const signPubRaw = frame.slice(5, 37), sig = frame.slice(37, 101), iv = frame.slice(101, 113), ct = frame.slice(113);
+
+  const signer = resolveManifestSigner(manifest, signPubRaw);
+  if (!signer) throw new Error('Unknown snapshot signer');
+
+  const pubKey = await importSignPublicKeyRaw(signPubRaw);
+  const valid = await crypto.subtle.verify('Ed25519', pubKey, sig, concatBytes(frame.slice(0, 37), iv, ct));
+  if (!valid) throw new Error('Invalid snapshot signature');
+
+  const profileKeyBytes = await getProfileKeyBytesForEpoch(epoch);
+  if (!profileKeyBytes) throw new Error(`No profile key available for epoch ${epoch}`);
+  const profileKey = await importProfileKey(profileKeyBytes);
+  const aad = new TextEncoder().encode(`${shareId}|${coversUpToSeq}|${epoch}`);
+  const pt = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv, additionalData: aad }, profileKey, ct));
+  const ndjson = new TextDecoder().decode(await gunzipBytes(pt));
+  return { ndjson, role: signer.role, memberId: signer.memberId };
+}
+
+/* ---- Sync engine: push/pull/validate/apply/ack, adaptive polling. Runs only
+   for shares with status 'active'. See docs/sharing.md §4. ---- */
+
+// Parses "wallMs:counter:deviceId" (nextHlc's format) and compares
+// numerically; deviceId is a stable arbitrary tiebreak for truly
+// simultaneous writes.
+function compareHlc(a, b) {
+  const [aw, ac, ad] = a.split(':');
+  const [bw, bc, bd] = b.split(':');
+  if (aw !== bw) return Number(aw) - Number(bw);
+  if (ac !== bc) return Number(ac) - Number(bc);
+  return ad < bd ? -1 : ad > bd ? 1 : 0;
+}
+
+// This device's own signer for mailbox requests/batches (device identity's
+// Ed25519 key, standard base64 at rest -> base64url keyId for the wire).
+async function getDeviceSigner(identity) {
+  return { keyId: toB64Url(identity.signPub), privateKey: await importSignPrivateKeyRaw(new Uint8Array(unb64(identity.signPriv))) };
+}
+
+async function loadSyncState(shareId) {
+  return (await dbGet('syncState', shareId)) || { shareId, cursor: 0, deviceSeq: 0 };
+}
+async function saveSyncState(state) {
+  await dbPut('syncState', { ...state, updatedAt: Date.now() });
+}
+
+// Applies one op already verified+decrypted by openBatch, enforcing the op
+// validation rules (docs/sharing.md §4 "Op validation rules"):
+// owner-signed ops are always applied; members may only put new-or-own
+// records (never `profiles`, never deletes — enforced server-side too via
+// resolveSigner, this is defense in depth on receive). Writes directly to
+// the table (bypassing dbPut/dbDelete's capture layer) since this data was
+// already captured and signed elsewhere — re-queuing it would re-upload it
+// to the same share. Deletes always win (owner-authoritative): no
+// HLC comparison against the current local record, and any later put for a
+// tombstoned record is dropped.
+// Set by the UI layer: re-reads visible state after remote ops were applied.
+let onRemoteApplied = null;
+// Set by the UI layer: (shareId, 'synced'|'offline'|'error'|'changed', detail) — drives the sidebar sync badge.
+let onShareSyncState = null;
+
+// A message new to this device is "late" when it was written before a message
+// this device already answered (older than its newest local assistant turn).
+// Regardless of lateness, summaries covering its position are now stale:
+// segments (toAt >= createdAt, plus every later one so the chain stays
+// contiguous) and the chat's digest are derived local-only data and are
+// dropped; compaction/digest refresh regenerate them lazily. Messages are
+// never touched. Returns true when the message is late.
+async function handleNewRemoteMessage(data) {
+  const { chatId, createdAt } = data;
+  await db.table('segments').where('chatId').equals(chatId).and(s => s.toAt >= createdAt).delete();
+  const digest = await dbGet('digests', chatId);
+  if (digest && digest.coversUntilAt >= createdAt) await db.table('digests').delete(chatId);
+  const rows = await db.table('messages').where('chatId').equals(chatId).sortBy('createdAt');
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const m = await open('messages', rows[i]);
+    if (m.role === 'assistant') return m.createdAt >= createdAt;
+  }
+  return false;
+}
+
+async function applyRemoteOp(op, signer, { bootstrap = false } = {}) {
+  const { table, recordId, data, hlc, shareId } = op;
+  if (signer.role !== 'owner') {
+    if (op.op === 'delete' || table === 'profiles') return;
+    if (!data || data.authorMemberId !== signer.memberId) return;
+    const existingRaw = await db.table(table).get(recordId);
+    if (existingRaw) {
+      const existing = await open(table, existingRaw);
+      if (existing.authorMemberId !== signer.memberId) return;
+    }
+  }
+  if (op.op === 'delete') {
+    await db.table(table).delete(recordId);
+    await dbPut('tombstones', { id: `${table}:${recordId}`, table, recordId, hlc, shareId });
+    if (table === 'chats') invalidateChatProfileCache(recordId);
+    if (table === 'profiles') invalidateProfileShareCache(recordId);
+    return;
+  }
+  if (await db.table('tombstones').get(`${table}:${recordId}`)) return; // deletes always win
+  const existingRaw = await db.table(table).get(recordId);
+  if (existingRaw && existingRaw.hlc && compareHlc(existingRaw.hlc, hlc) >= 0) return;
+  if (table === 'chats') cacheChatProfileId(recordId, data.profileId);
+  if (table === 'profiles') cacheProfileShareId(recordId, data.shareId);
+  if (table === 'messages') {
+    if (existingRaw) {
+      const prev = await open(table, existingRaw);
+      if (prev.syncedAt) data.syncedAt = prev.syncedAt; // keep local late marker across remote edits
+    } else if (!bootstrap && await handleNewRemoteMessage(data)) {
+      data.syncedAt = Date.now();
+    }
+  }
+  await db.table(table).put(await seal(table, data));
+}
+
+/* ---- Snapshot: full-state dump of one share's profile, reusing the backup
+   stream pipeline's record-at-a-time decrypt approach (not its chunked
+   on-disk format — a snapshot is small enough, capped by the server at
+   max_snapshot_bytes, to build as one in-memory NDJSON string). See
+   docs/sharing.md §4 "Bootstrap"/"Snapshot". ---- */
+
+// Yields header/record/footer NDJSON lines for every SYNCED_TABLES row
+// belonging to one profile (the profile row itself, its chats, and every
+// message/memory/file/image owned by those chats). Deleted records are
+// simply absent — no tombstones are included: any batch the recipient pages
+// afterwards only covers ops *after* this snapshot's coversUpToSeq, so a
+// delete that happened before the snapshot can never be "re-put" by a later
+// batch.
+async function* generateSnapshotLines(profileId) {
+  const counts = {};
+  yield JSON.stringify({ type: 'header', format: 'calyx-snapshot', version: 1, profileId }) + '\n';
+
+  const profileRaw = await db.table('profiles').get(profileId);
+  if (profileRaw) {
+    yield JSON.stringify({ type: 'record', table: 'profiles', data: await open('profiles', profileRaw) }) + '\n';
+    counts.profiles = 1;
+  }
+
+  const chatRows = await db.table('chats').where('profileId').equals(profileId).toArray();
+  counts.chats = 0;
+  const chatIds = [];
+  for (const row of chatRows) {
+    chatIds.push(row.id);
+    yield JSON.stringify({ type: 'record', table: 'chats', data: await open('chats', row) }) + '\n';
+    counts.chats++;
+  }
+
+  for (const table of ['messages', 'memories', 'files', 'images']) {
+    counts[table] = 0;
+    if (!chatIds.length) continue;
+    const rows = await db.table(table).where('chatId').anyOf(chatIds).toArray();
+    for (const row of rows) {
+      const { syncedAt, ...data } = await open(table, row); // local-only field
+      yield JSON.stringify({ type: 'record', table, data }) + '\n';
+      counts[table]++;
+    }
+  }
+
+  yield JSON.stringify({ type: 'footer', counts }) + '\n';
+}
+
+async function buildProfileSnapshotText(profileId) {
+  let text = '';
+  for await (const line of generateSnapshotLines(profileId)) text += line;
+  return text;
+}
+
+// Applies every record line of a decrypted snapshot through the same
+// op-validation rule as a remote batch op — snapshots are only ever
+// auto-created by the owner (decision: no redundant non-owner fallback), so
+// in practice `signer.role === 'owner'` always applies here unconditionally.
+async function applySnapshotRecords(ndjsonText, signer) {
+  for (const line of ndjsonText.split('\n')) {
+    if (!line) continue;
+    let entry;
+    try { entry = JSON.parse(line); } catch { continue; }
+    if (entry.type !== 'record') continue;
+    const { table, data } = entry;
+    try {
+      await applyRemoteOp({ table, recordId: data.id, data, hlc: data.hlc, shareId: null }, signer, { bootstrap: true });
+    } catch (err) {
+      console.error('[Calyx] failed to apply snapshot record', table, data.id, err);
+    }
+  }
+}
+
+// Builds, seals and uploads a fresh snapshot covering everything up to
+// `coversUpToSeq` (the share's current global cursor). Owner-only caller.
+async function createAndUploadSnapshot(share, identity, coversUpToSeq) {
+  const ndjsonText = await buildProfileSnapshotText(share.profileId);
+  const profileKeyBytes = new Uint8Array(unb64(share.profileKeys[String(share.currentEpoch)]));
+  const frame = await sealSnapshot(ndjsonText, {
+    shareId: share.id, coversUpToSeq, epoch: share.currentEpoch,
+    profileKeyBytes, signPrivB64: identity.signPriv, signPubB64: identity.signPub
+  });
+  const mailbox = createMailbox(share.serverUrl);
+  const signer = await getDeviceSigner(identity);
+  await mailbox.putSnapshot(share.id, frame, coversUpToSeq, signer);
+}
+
+const SHARE_BATCH_MAX_BYTES = 4 * 1024 * 1024; // <=4MB plaintext per batch
+// Owner-only auto-snapshot trigger: once 20 batches (global seq delta) have
+// accumulated since the share's last snapshot, the owner device uploads a
+// fresh one. Non-owner devices never auto-snapshot (avoids redundant
+// uploads — there is no cheap server-side "snapshot exists/is fresh" check).
+const SNAPSHOT_BATCH_THRESHOLD = 20;
+
+// Drains one share's outbox in <=4MB plaintext chunks (an oversized single
+// op is posted alone rather than split — true intra-record splitting is
+// deferred, decision B) seals+signs each with the device key, and only
+// advances+persists syncState.deviceSeq after a confirmed post — a failed
+// post never burns a sequence number, so the retry reuses it (idempotent on
+// the server via its per-device seq dedup index).
+async function pushShareOnce(share, syncStateRow, identity) {
+  const mailbox = createMailbox(share.serverUrl);
+  const signer = await getDeviceSigner(identity);
+  let state = syncStateRow;
+  for (;;) {
+    const pendingRows = await db.table('outbox').where('shareId').equals(share.id).sortBy('createdAt');
+    if (!pendingRows.length) return state;
+    const ops = [];
+    let bytes = 0;
+    for (const row of pendingRows) {
+      const op = await open('outbox', row);
+      const opBytes = jsonBytes(op).length;
+      if (ops.length && bytes + opBytes > SHARE_BATCH_MAX_BYTES) break;
+      ops.push(op); bytes += opBytes;
+    }
+    const deviceSeq = (state.deviceSeq || 0) + 1;
+    const profileKeyBytes = new Uint8Array(unb64(share.profileKeys[String(share.currentEpoch)]));
+    const frame = await sealBatch(ops, {
+      shareId: share.id, deviceId: identity.deviceId, deviceSeq, epoch: share.currentEpoch,
+      profileKeyBytes, signPrivB64: identity.signPriv, signPubB64: identity.signPub
+    });
+    await mailbox.postBatch(share.id, frame, deviceSeq, signer);
+    await db.table('outbox').bulkDelete(pendingRows.slice(0, ops.length).map(r => r.id));
+    state = { ...state, deviceSeq, lastPushAt: Date.now(), lastError: null };
+    await saveSyncState(state);
+  }
+}
+
+// Re-fetches + verifies the manifest every cycle (cheap GET) so member/epoch
+// changes are picked up promptly; unwraps a bumped profile key via this
+// device's manifest wrap when present (decision D). Pages GET batches from
+// the stored cursor, opens every batch, merges ops across the *whole* cycle
+// — not per-batch, since concurrent devices' batches can interleave — and
+// applies them in global HLC order, then advances/persists the cursor and
+// best-effort acks it. A batch that fails to open (e.g. history from a
+// since-removed device) is skipped rather than aborting the whole pull.
+// Per-device `lastDeviceSeqSeen` + `seqGapWarning` flag any forward jump > 1
+// (decision F), cleared once a cycle observes no gaps.
+async function pullShareOnce(share, syncStateRow, identity) {
+  const mailbox = createMailbox(share.serverUrl);
+  const signer = await getDeviceSigner(identity);
+  const manifest = await mailbox.getManifest(share.id, signer);
+  if (!(await verifyManifestSignature(manifest))) throw new Error('Invalid manifest signature');
+
+  let updatedShare = share;
+  if (manifest.epoch > (share.currentEpoch || 0)) {
+    const wrapped = manifest.wraps[identity.deviceId];
+    if (wrapped) {
+      const pkBytes = await unwrapProfileKeyForDevice(wrapped, identity.deviceId, identity.kexPriv);
+      updatedShare = {
+        ...share, manifest, currentEpoch: manifest.epoch,
+        profileKeys: { ...share.profileKeys, [String(manifest.epoch)]: b64(pkBytes) }
+      };
+    } else {
+      updatedShare = { ...share, manifest };
+    }
+  } else {
+    updatedShare = { ...share, manifest };
+  }
+
+  let cursor = syncStateRow.cursor || 0;
+  let changed = false;
+  // Bootstrap (first-ever pull for this share, this device): apply the
+  // latest snapshot before paging batches, so a brand-new/rejoining device
+  // doesn't replay the entire batch history from scratch. A missing
+  // snapshot (brand-new share, nothing uploaded yet) or one this device
+  // can't open (e.g. unknown epoch) is skipped — the normal batch loop
+  // below still catches everything from seq 0.
+  if (!syncStateRow.cursor) {
+    const snap = await mailbox.getSnapshot(share.id, signer);
+    if (snap) {
+      try {
+        const getProfileKeyBytesForEpoch = async (epoch) => {
+          const stored = updatedShare.profileKeys[String(epoch)];
+          return stored ? new Uint8Array(unb64(stored)) : null;
+        };
+        const { ndjson, role, memberId } = await openSnapshot(new Uint8Array(snap.data), {
+          shareId: share.id, coversUpToSeq: snap.coversUpToSeq, manifest, getProfileKeyBytesForEpoch
+        });
+        await applySnapshotRecords(ndjson, { role, memberId });
+        cursor = snap.coversUpToSeq;
+        changed = true;
+      } catch (err) {
+        console.error('[Calyx] failed to bootstrap from snapshot', share.id, err);
+      }
+    }
+  }
+  const allOps = [];
+  const seenDeviceSeq = { ...(syncStateRow.lastDeviceSeqSeen || {}) };
+  let gapDetected = false;
+  for (;;) {
+    const { cursor: newCursor, batches } = await mailbox.getBatches(share.id, cursor, 100, signer);
+    for (const b of batches) {
+      const prevSeq = seenDeviceSeq[b.deviceId];
+      if (prevSeq !== undefined && b.deviceSeq > prevSeq + 1) gapDetected = true;
+      seenDeviceSeq[b.deviceId] = Math.max(prevSeq || 0, b.deviceSeq);
+      try {
+        const getProfileKeyBytesForEpoch = async (epoch) => {
+          const stored = updatedShare.profileKeys[String(epoch)];
+          return stored ? new Uint8Array(unb64(stored)) : null;
+        };
+        const { ops, role, memberId } = await openBatch(new Uint8Array(b.data), {
+          shareId: share.id, deviceId: b.deviceId, deviceSeq: b.deviceSeq, manifest, getProfileKeyBytesForEpoch
+        });
+        for (const op of ops) allOps.push({ op, opSigner: { role, memberId } });
+      } catch (err) {
+        console.error('[Calyx] failed to open batch', share.id, b.seq, err);
+      }
+    }
+    cursor = newCursor;
+    if (batches.length < 100) break;
+  }
+
+  allOps.sort((a, b) => compareHlc(a.op.hlc, b.op.hlc));
+  for (const { op, opSigner } of allOps) {
+    try { await applyRemoteOp(op, opSigner); } catch (err) { console.error('[Calyx] failed to apply remote op', op, err); }
+  }
+  if (allOps.length) changed = true;
+
+  // Resolve this share's local profileId once the owner's profile record has
+  // synced in (join/bootstrap case — the manifest itself carries no
+  // profileId; that mapping only exists via the profile row's own `shareId`
+  // field once it lands locally).
+  if (!updatedShare.profileId) {
+    const ownProfile = (await db.table('profiles').where('shareId').equals(share.id).toArray())[0];
+    if (ownProfile) { updatedShare = { ...updatedShare, profileId: ownProfile.id }; cacheProfileShareId(ownProfile.id, share.id); }
+  }
+
+  // Owner-only auto-snapshot (no redundant fallback from members — there is
+  // no cheap server-side "snapshot exists/is fresh" check, see
+  // SNAPSHOT_BATCH_THRESHOLD). `cursor` is the server's global per-share
+  // batch sequence, so the delta since the last snapshot this device knows
+  // of is an exact count of batches accumulated meanwhile.
+  if (share.role === 'owner' && cursor - (updatedShare.lastSnapshotSeq || 0) >= SNAPSHOT_BATCH_THRESHOLD) {
+    try {
+      await createAndUploadSnapshot(updatedShare, identity, cursor);
+      updatedShare = { ...updatedShare, lastSnapshotSeq: cursor };
+    } catch (err) {
+      console.error('[Calyx] failed to auto-snapshot', share.id, err);
+    }
+  }
+
+  const state = {
+    ...syncStateRow, cursor, lastPullAt: Date.now(), lastError: null,
+    lastDeviceSeqSeen: seenDeviceSeq, seqGapWarning: gapDetected
+  };
+  await saveSyncState(state);
+  await dbPut('shares', { ...updatedShare, updatedAt: Date.now() });
+  try { await mailbox.postAck(share.id, cursor, signer); } catch { /* best-effort, next cycle retries */ }
+  if (changed) await onRemoteApplied?.();
+  return { state, share: updatedShare };
+}
+
+// Full push-then-pull cycle for one share; used by both the debounced push
+// trigger and the adaptive poll loop so a local write also picks up any
+// pending remote changes. Errors are swallowed here (logged + recorded on
+// syncState) so one failing share/cycle never breaks the poll loop. A
+// `unknown_signer` response (device removed, or a restored owner backup on
+// a fresh device) flips `shares.status` to `recovery-needed`/`rejoin`
+// instead of just logging — see "Share lifecycle" below.
+async function runShareSyncCycle(shareId) {
+  try {
+    const identity = await getIdentity();
+    if (!identity) return;
+    const shareRow = await dbGet('shares', shareId);
+    if (!shareRow || shareRow.status !== 'active') { stopShareSync(shareId); return; }
+    onShareSyncState?.(shareId, 'syncing');
+    let state = await loadSyncState(shareId);
+    state = await pushShareOnce(shareRow, state, identity);
+    const { share: updatedShare, state: pulledState } = await pullShareOnce(shareRow, state, identity);
+    const entry = SHARE_SYNC.get(shareId);
+    if (entry && updatedShare.profileId && entry.profileId !== updatedShare.profileId) entry.profileId = updatedShare.profileId;
+    onShareSyncState?.(shareId, 'synced', { gap: !!pulledState.seqGapWarning });
+  } catch (err) {
+    if (err instanceof MailboxError && err.code === 'unknown_signer') {
+      try {
+        const shareRow = await dbGet('shares', shareId);
+        if (shareRow && shareRow.status === 'active') {
+          const recoverable = await needsOwnerRecovery(shareRow);
+          await dbPut('shares', { ...shareRow, status: recoverable ? 'recovery-needed' : 'rejoin', updatedAt: Date.now() });
+        }
+      } catch { /* vault likely locked; next cycle retries */ }
+      stopShareSync(shareId);
+      onShareSyncState?.(shareId, 'changed');
+      return;
+    }
+    console.error('[Calyx] share sync failed', shareId, err);
+    onShareSyncState?.(shareId, err instanceof MailboxError && err.code === 'network_error' ? 'offline' : 'error', { error: err.message });
+    try {
+      const state = await loadSyncState(shareId);
+      await saveSyncState({ ...state, lastError: err.message });
+    } catch { /* vault likely locked mid-cycle; next cycle will retry */ }
+  }
+}
+/* ---- Adaptive polling: ~3s while this share's profile is the open
+   chat's profile, ~30s otherwise; paused while the tab is hidden; immediate
+   resync on visibility/focus. `setCurrentOpenProfile` is driven by the chat
+   view (a watch on the open chat's profile). ---- */
+const SHARE_POLL_ACTIVE_MS = 3000;
+const SHARE_POLL_IDLE_MS = 30000;
+const SHARE_PUSH_DEBOUNCE_MS = 500;
+const SHARE_SYNC = new Map(); // shareId -> { profileId, timer }
+const SHARE_PUSH_TIMERS = new Map();
+
+let currentOpenProfileId = null;
+function setCurrentOpenProfile(profileId) {
+  currentOpenProfileId = profileId || null;
+  // Re-arm matching shares now so opening a shared chat doesn't wait out an idle 30 s timer.
+  for (const [id, entry] of SHARE_SYNC) if (entry.profileId === currentOpenProfileId) scheduleNextShareSync(id);
+}
+
+function scheduleNextShareSync(shareId) {
+  const entry = SHARE_SYNC.get(shareId);
+  if (!entry) return;
+  clearTimeout(entry.timer);
+  if (document.hidden) { entry.timer = null; return; }
+  const delay = currentOpenProfileId === entry.profileId ? SHARE_POLL_ACTIVE_MS : SHARE_POLL_IDLE_MS;
+  entry.timer = setTimeout(async () => { await runShareSyncCycle(shareId); scheduleNextShareSync(shareId); }, delay);
+}
+
+function startShareSync(shareId, profileId) {
+  if (SHARE_SYNC.has(shareId)) return;
+  SHARE_SYNC.set(shareId, { profileId, timer: null });
+  scheduleNextShareSync(shareId);
+}
+function stopShareSync(shareId) {
+  const entry = SHARE_SYNC.get(shareId);
+  if (!entry) return;
+  clearTimeout(entry.timer);
+  SHARE_SYNC.delete(shareId);
+}
+async function startAllShareSync() {
+  const identity = await getIdentity();
+  if (!identity) return;
+  for (const share of await dbToArray('shares')) {
+    if (share.status === 'active') startShareSync(share.id, share.profileId);
+  }
+}
+function stopAllShareSync() {
+  for (const shareId of [...SHARE_SYNC.keys()]) stopShareSync(shareId);
+  for (const timer of SHARE_PUSH_TIMERS.values()) clearTimeout(timer);
+  SHARE_PUSH_TIMERS.clear();
+}
+function requestSyncPush(shareId) {
+  if (!shareId || !SHARE_SYNC.has(shareId)) return;
+  clearTimeout(SHARE_PUSH_TIMERS.get(shareId));
+  SHARE_PUSH_TIMERS.set(shareId, setTimeout(() => runShareSyncCycle(shareId), SHARE_PUSH_DEBOUNCE_MS));
+}
+function resumeVisibleShareSync() {
+  if (document.hidden) return;
+  for (const [shareId, entry] of SHARE_SYNC) {
+    clearTimeout(entry.timer);
+    runShareSyncCycle(shareId).finally(() => scheduleNextShareSync(shareId));
+  }
+}
+document.addEventListener('visibilitychange', resumeVisibleShareSync);
+window.addEventListener('focus', resumeVisibleShareSync);
+
+/* ---- Share lifecycle: start sharing, invite/join/approve, member removal +
+   key rotation, leave/stop sharing, owner recovery, rejoin state. See
+   docs/sharing.md §2, §7.
+
+   Member model: every device is permanently its own member.
+   `identity.memberId` is never reassigned once created. A joining device
+   always self-declares its own `identity.memberId` as `requestedMemberId`;
+   the owner's approval simply copies it into a new manifest member entry
+   with that device as its sole device. This keeps every share's member
+   space internally consistent with the single global `identity` row without
+   any per-share remapping. Grouping multiple devices under one visible
+   "person" (e.g. a spouse's phone + tablet) is left for a future
+   client-side-only display-grouping feature; it needs no data-model change.
+
+   Member display names: not placed in the manifest in the clear (the
+   mailbox must never see them). Stored in `manifest.encryptedMeta`, one
+   JSON blob `{ memberNames, deviceNames }` encrypted with the *current*
+   epoch's profile key (every device holding that epoch's key can decrypt),
+   rewritten on every manifest write that changes membership. ---- */
+
+const INVITE_PREFIX = 'calyx-invite:v1:';
+
+function isHttpsOrLocalhost(url) {
+  return /^https:\/\//.test(url) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/.test(url);
+}
+function isUuidLike(v) { return typeof v === 'string' && /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(v); }
+
+// Text-only invite (no QR this pass — avoids adding a CDN dependency):
+// base64url(JSON) of the four fields a joining device needs out-of-band.
+function encodeInvite({ serverUrl, shareId, secret, inviterName }) {
+  const json = JSON.stringify({ u: serverUrl, s: shareId, k: secret, n: inviterName });
+  return INVITE_PREFIX + toB64Url(b64(new TextEncoder().encode(json)));
+}
+function decodeInvite(text) {
+  const trimmed = (text || '').trim();
+  if (!trimmed.startsWith(INVITE_PREFIX)) throw new Error('Not a valid Calyx invite');
+  let obj;
+  try {
+    const json = new TextDecoder().decode(new Uint8Array(unb64(fromB64Url(trimmed.slice(INVITE_PREFIX.length)))));
+    obj = JSON.parse(json);
+  } catch {
+    throw new Error('Invite text is corrupted or invalid');
+  }
+  if (!obj || !isHttpsOrLocalhost(obj.u) || !isUuidLike(obj.s) || typeof obj.k !== 'string' || obj.k.length < 16) {
+    throw new Error('Invite text is corrupted or invalid');
+  }
+  return { serverUrl: obj.u, shareId: obj.s, secret: obj.k, inviterName: obj.n || 'Calyx user' };
+}
+
+// Mandatory safety-code confirmation: SHA-256(signPub ‖ kexPub) of the
+// joining device, truncated to 10 bytes (80 bits — wide enough that
+// brute-forcing a colliding keypair is infeasible, unlike a shorter display
+// code) and Crockford-base32-encoded like the recovery key, grouped in 4s.
+// Computed identically on the new device (from its own keys) and on the
+// owner's pending-join list (from the join request's keys); the two must be
+// compared out-of-band (voice, in person) before approving.
+async function computeSafetyCode(signPubRaw, kexPubRaw) {
+  const digest = await crypto.subtle.digest('SHA-256', concatBytes(signPubRaw, kexPubRaw));
+  return base32Encode(new Uint8Array(digest).slice(0, 10)).match(/.{1,4}/g).join('-');
+}
+
+// This device's own signer for owner-authorized mailbox routes (manifest
+// PUT, invites, joins list/clear, delete share). Mirrors getDeviceSigner.
+async function getOwnerSigner(share) {
+  return { keyId: toB64Url(share.ownerPub), privateKey: await importSignPrivateKeyRaw(new Uint8Array(unb64(share.ownerPriv))) };
+}
+
+// Encrypts/decrypts manifest.encryptedMeta with the epoch's profile key.
+// AAD binds shareId+epoch so a blob can never be replayed against a
+// different share or a stale/future epoch's key. Decrypt failures (missing
+// blob, wrong key, corruption) resolve to an empty-but-valid shape rather
+// than throwing — member/device display names are cosmetic, never a
+// correctness dependency.
+async function encryptManifestMeta(meta, profileKeyBytes, shareId, epoch) {
+  const profileKey = await importProfileKey(profileKeyBytes);
+  const iv = randomBytes(12);
+  const aad = new TextEncoder().encode(`manifest-meta|${shareId}|${epoch}`);
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: aad }, profileKey, new TextEncoder().encode(JSON.stringify(meta))));
+  return b64(concatBytes(iv, ct));
+}
+async function decryptManifestMeta(encB64, profileKeyBytes, shareId, epoch) {
+  if (!encB64) return { memberNames: {}, deviceNames: {} };
+  try {
+    const raw = new Uint8Array(unb64(encB64));
+    const profileKey = await importProfileKey(profileKeyBytes);
+    const aad = new TextEncoder().encode(`manifest-meta|${shareId}|${epoch}`);
+    const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: raw.slice(0, 12), additionalData: aad }, profileKey, raw.slice(12));
+    const parsed = JSON.parse(new TextDecoder().decode(pt));
+    return { memberNames: parsed.memberNames || {}, deviceNames: parsed.deviceNames || {} };
+  } catch {
+    return { memberNames: {}, deviceNames: {} };
+  }
+}
+
+// Creates a new share for `profileId`: owner keypair, profile key epoch 1,
+// initial manifest (self as sole owner device), POSTs it to the mailbox,
+// then persists the local `shares` row and links `profile.shareId` (which
+// immediately captures the profile record itself into the outbox via the
+// normal dbPatch capture layer — no special-casing needed). Requires
+// password mode and an existing device identity.
+async function startSharing(profileId, serverUrl, createSecret) {
+  const profile = await dbGet('profiles', profileId);
+  if (!profile) throw new Error('Profile not found');
+  if (profile.shareId) throw new Error('This profile is already shared');
+  const identity = await getIdentity();
+  if (!identity) throw new Error('Set up your device identity first (Settings → My Identity)');
+  const kr = await loadKeyring();
+  if (!hasPasswordSlot(kr)) throw new Error('Sharing requires password protection (Settings → Security)');
+  if (!isHttpsOrLocalhost(serverUrl)) throw new Error('Server URL must use https:// (or http://localhost for local testing)');
+
+  const shareId = crypto.randomUUID();
+  const ownerKp = await generateOwnerKeypair();
+  const pkBytes = generateProfileKeyBytes();
+  const wrapped = await wrapProfileKeyForDevice(pkBytes, identity.deviceId, toB64Url(identity.kexPub));
+  const encryptedMeta = await encryptManifestMeta(
+    { memberNames: { [identity.memberId]: identity.memberName }, deviceNames: { [identity.deviceId]: identity.deviceName } },
+    pkBytes, shareId, 1
+  );
+  const unsigned = {
+    shareId, epoch: 1, version: 1, ownerPub: toB64Url(ownerKp.pub),
+    members: [{ memberId: identity.memberId, role: 'owner', devices: [{ deviceId: identity.deviceId, signPub: toB64Url(identity.signPub), kexPub: toB64Url(identity.kexPub) }] }],
+    wraps: { [identity.deviceId]: wrapped },
+    encryptedMeta
+  };
+  const manifest = await signManifest(unsigned, ownerKp.priv);
+  const mailbox = createMailbox(serverUrl);
+  const ownerSigner = { keyId: toB64Url(ownerKp.pub), privateKey: await importSignPrivateKeyRaw(new Uint8Array(unb64(ownerKp.priv))) };
+  await mailbox.createShare(manifest, createSecret, ownerSigner);
+
+  const shareRow = {
+    id: shareId, profileId, serverUrl, role: 'owner', memberId: identity.memberId,
+    ownerPub: ownerKp.pub, ownerPriv: ownerKp.priv,
+    manifest, currentEpoch: 1, profileKeys: { '1': b64(pkBytes) },
+    lastSnapshotSeq: 0, status: 'active', createdAt: Date.now(), updatedAt: Date.now()
+  };
+  await dbAdd('shares', shareRow);
+  startShareSync(shareId, profileId);
+  await dbPatch('profiles', profileId, { shareId, updatedAt: Date.now() });
+  // Records that existed before sharing were never captured into the outbox
+  // (capture only applies once the profile is linked), so seed the mailbox
+  // with an initial snapshot — otherwise new members would only ever see
+  // content written after sharing started. Best-effort: on failure the
+  // owner's auto-snapshot (SNAPSHOT_BATCH_THRESHOLD) eventually covers it.
+  try {
+    await createAndUploadSnapshot(shareRow, identity, 0);
+  } catch (err) {
+    console.error('[Calyx] failed to upload initial snapshot', shareId, err);
+  }
+  return shareRow;
+}
+
+// Owner: registers an invite secret hash with the mailbox, returns a
+// copyable invite blob (text only — no QR this pass) for out-of-band
+// delivery. Secret itself never touches the server, only its SHA-256 hash.
+async function createShareInvite(shareId, expiresInSeconds = 86400) {
+  const share = await dbGet('shares', shareId);
+  if (!share || share.role !== 'owner') throw new Error('Only the share owner can create invites');
+  const identity = await getIdentity();
+  const secret = toB64Url(b64(randomBytes(18)));
+  const secretHash = await sha256Hex(new TextEncoder().encode(secret));
+  const mailbox = createMailbox(share.serverUrl);
+  const ownerSigner = await getOwnerSigner(share);
+  await mailbox.postInvite(shareId, secretHash, expiresInSeconds, ownerSigner);
+  return encodeInvite({ serverUrl: share.serverUrl, shareId, secret, inviterName: identity?.memberName || 'Calyx user' });
+}
+
+// New (or rejoining) device: decodes the invite, submits a join request
+// (unsigned — gated by the invite secret only, per docs/sharing.md §8.3) and records a
+// local pending `shares` row so the UI/poll loop can track approval status.
+// Submitting a join grants nothing by itself: the owner must separately
+// confirm the safety code and approve before this device can read/write
+// anything (see computeSafetyCode, approveJoin).
+async function joinSharedProfile(inviteText) {
+  const invite = decodeInvite(inviteText);
+  const identity = await getIdentity();
+  if (!identity) throw new Error('Set up your device identity first (Settings → My Identity)');
+  const kr = await loadKeyring();
+  if (!hasPasswordSlot(kr)) throw new Error('Sharing requires password protection (Settings → Security)');
+  const existing = await dbGet('shares', invite.shareId);
+  if (existing && existing.status === 'active') throw new Error('Already part of this shared profile');
+
+  const mailbox = createMailbox(invite.serverUrl);
+  await mailbox.postJoin(invite.shareId, {
+    secret: invite.secret, deviceId: identity.deviceId,
+    signPub: toB64Url(identity.signPub), kexPub: toB64Url(identity.kexPub),
+    requestedMemberId: identity.memberId
+  });
+
+  const shareRow = {
+    id: invite.shareId, profileId: existing?.profileId || null, serverUrl: invite.serverUrl,
+    role: 'member', memberId: identity.memberId, manifest: null, currentEpoch: 0, profileKeys: {},
+    lastSnapshotSeq: 0, status: 'pending-approval', createdAt: Date.now(), updatedAt: Date.now()
+  };
+  await dbPut('shares', shareRow);
+  return shareRow;
+}
+
+// Call periodically (UI poll) after joinSharedProfile: checks whether the
+// owner has approved this device yet by attempting GET manifest — a device
+// not yet in the manifest gets `unknown_signer` (not an error state, just
+// "not yet"). On approval, unwraps the profile key (if this device's wrap
+// is present) and flips the local share to active + starts sync.
+async function pollJoinApproval(shareId) {
+  const share = await dbGet('shares', shareId);
+  if (!share || share.role !== 'member') throw new Error('Not a pending member join');
+  const identity = await getIdentity();
+  const mailbox = createMailbox(share.serverUrl);
+  const signer = await getDeviceSigner(identity);
+  let manifest;
+  try {
+    manifest = await mailbox.getManifest(shareId, signer);
+  } catch (err) {
+    if (err instanceof MailboxError && err.code === 'unknown_signer') return false;
+    throw err;
+  }
+  if (!(await verifyManifestSignature(manifest))) throw new Error('Invalid manifest signature');
+  const resolved = resolveManifestSigner(manifest, new Uint8Array(unb64(identity.signPub)));
+  if (!resolved || resolved.deviceId !== identity.deviceId) return false;
+
+  const profileKeys = {};
+  const wrapped = manifest.wraps[identity.deviceId];
+  if (wrapped) {
+    const pkBytes = await unwrapProfileKeyForDevice(wrapped, identity.deviceId, identity.kexPriv);
+    profileKeys[String(manifest.epoch)] = b64(pkBytes);
+  }
+  const updated = { ...share, manifest, currentEpoch: manifest.epoch, profileKeys, status: 'active', updatedAt: Date.now() };
+  await dbPut('shares', updated);
+  startShareSync(shareId, updated.profileId);
+  return true;
+}
+
+// Owner: lists pending join requests with each one's safety code attached,
+// ready for out-of-band comparison before Approve.
+async function listPendingJoins(shareId) {
+  const share = await dbGet('shares', shareId);
+  if (!share || share.role !== 'owner') throw new Error('Only the share owner can view pending joins');
+  const mailbox = createMailbox(share.serverUrl);
+  const ownerSigner = await getOwnerSigner(share);
+  const { joins } = await mailbox.getJoins(shareId, ownerSigner);
+  const withCodes = [];
+  for (const j of joins) {
+    withCodes.push({ ...j, safetyCode: await computeSafetyCode(b64UrlToRaw(j.signPub), b64UrlToRaw(j.kexPub)) });
+  }
+  return withCodes;
+}
+
+// Owner: approves a pending join as a brand-new member (every device is its
+// own member — see module header). Wraps the current epoch's profile key
+// for the new device, adds it to the manifest, stores display names in
+// encryptedMeta, bumps version (no epoch change — adding a member needs no
+// key rotation), signs and PUTs. `memberName`/`deviceName` are plain text
+// supplied by the owner in the UI (not read from the unauthenticated join
+// payload, which carries no verified display name).
+async function approveJoin(shareId, join, memberName, deviceName) {
+  const share = await dbGet('shares', shareId);
+  if (!share || share.role !== 'owner') throw new Error('Only the share owner can approve joins');
+  if (!isUuidLike(join.requestedMemberId)) throw new Error('Join request is missing a valid member id');
+  const mailbox = createMailbox(share.serverUrl);
+  const ownerSigner = await getOwnerSigner(share);
+  const manifest = await mailbox.getManifest(shareId, ownerSigner);
+  if (!(await verifyManifestSignature(manifest))) throw new Error('Invalid manifest signature');
+  if (manifest.members.some(m => m.memberId === join.requestedMemberId || m.devices.some(d => d.deviceId === join.deviceId))) {
+    throw new Error('This device or member is already part of the share');
+  }
+
+  const pkB64 = share.profileKeys[String(manifest.epoch)];
+  if (!pkB64) throw new Error(`No local copy of the profile key for epoch ${manifest.epoch}`);
+  const pkBytes = new Uint8Array(unb64(pkB64));
+  const wrapped = await wrapProfileKeyForDevice(pkBytes, join.deviceId, join.kexPub);
+  const meta = await decryptManifestMeta(manifest.encryptedMeta, pkBytes, shareId, manifest.epoch);
+  meta.memberNames[join.requestedMemberId] = memberName || 'Member';
+  meta.deviceNames[join.deviceId] = deviceName || 'Device';
+
+  const newManifest = {
+    ...manifest, version: manifest.version + 1,
+    members: [...manifest.members, { memberId: join.requestedMemberId, role: 'member', devices: [{ deviceId: join.deviceId, signPub: join.signPub, kexPub: join.kexPub }] }],
+    wraps: { ...manifest.wraps, [join.deviceId]: wrapped },
+    encryptedMeta: await encryptManifestMeta(meta, pkBytes, shareId, manifest.epoch)
+  };
+  const signed = await signManifest(newManifest, share.ownerPriv);
+  await mailbox.putManifest(shareId, signed, ownerSigner);
+  await dbPut('shares', { ...share, manifest: signed, updatedAt: Date.now() });
+  try { await mailbox.deleteJoins(shareId, join.joinId, ownerSigner); } catch { /* best-effort; server auto-prunes approved joins too */ }
+  return signed;
+}
+
+async function rejectJoin(shareId, joinId) {
+  const share = await dbGet('shares', shareId);
+  if (!share || share.role !== 'owner') throw new Error('Only the share owner can reject joins');
+  const mailbox = createMailbox(share.serverUrl);
+  const ownerSigner = await getOwnerSigner(share);
+  await mailbox.deleteJoins(shareId, joinId, ownerSigner);
+}
+
+// Owner: removes a member entirely (all of its devices) and rotates the
+// profile key (new epoch), rewrapping it for every remaining device —
+// including the owner's own. The removed member's manifest entry and
+// wrap are dropped outright, denying it any future batch/snapshot it cannot
+// already decrypt; prior epochs are kept locally so existing history
+// remains readable.
+async function removeMember(shareId, memberIdToRemove) {
+  const share = await dbGet('shares', shareId);
+  if (!share || share.role !== 'owner') throw new Error('Only the share owner can remove members');
+  const mailbox = createMailbox(share.serverUrl);
+  const ownerSigner = await getOwnerSigner(share);
+  const manifest = await mailbox.getManifest(shareId, ownerSigner);
+  if (!(await verifyManifestSignature(manifest))) throw new Error('Invalid manifest signature');
+  const target = manifest.members.find(m => m.memberId === memberIdToRemove);
+  if (!target) throw new Error('Member not found');
+  if (target.role === 'owner') throw new Error('Cannot remove the share owner');
+
+  const oldEpoch = manifest.epoch;
+  const oldPkB64 = share.profileKeys[String(oldEpoch)];
+  if (!oldPkB64) throw new Error(`No local copy of the profile key for epoch ${oldEpoch}`);
+  const newEpoch = oldEpoch + 1;
+  const newPkBytes = generateProfileKeyBytes();
+
+  const remainingMembers = manifest.members.filter(m => m.memberId !== memberIdToRemove);
+  const wraps = {};
+  for (const member of remainingMembers) {
+    for (const device of member.devices) {
+      wraps[device.deviceId] = await wrapProfileKeyForDevice(newPkBytes, device.deviceId, device.kexPub);
+    }
+  }
+  const meta = await decryptManifestMeta(manifest.encryptedMeta, new Uint8Array(unb64(oldPkB64)), shareId, oldEpoch);
+  delete meta.memberNames[memberIdToRemove];
+  for (const device of target.devices) delete meta.deviceNames[device.deviceId];
+
+  const newManifest = {
+    ...manifest, epoch: newEpoch, version: manifest.version + 1,
+    members: remainingMembers, wraps,
+    encryptedMeta: await encryptManifestMeta(meta, newPkBytes, shareId, newEpoch)
+  };
+  const signed = await signManifest(newManifest, share.ownerPriv);
+  await mailbox.putManifest(shareId, signed, ownerSigner);
+
+  const updated = {
+    ...share, manifest: signed, currentEpoch: newEpoch,
+    profileKeys: { ...share.profileKeys, [String(newEpoch)]: b64(newPkBytes) },
+    updatedAt: Date.now()
+  };
+  await dbPut('shares', updated);
+  await uploadFreshSnapshot(shareId);
+  return signed;
+}
+
+// Pushes pending ops, pulls to be current, then uploads a fresh snapshot at
+// the resulting cursor. Called after removeMember / recoverOwnerAccess: the
+// old snapshot and batches may be signed by devices no longer in the
+// manifest, which a newcomer cannot verify (openBatch/openSnapshot require a
+// current signer), so a fresh snapshot signed by a current device is the
+// only bootstrap source that works for them. Best-effort: failure is logged
+// and the owner's threshold-based auto-snapshot retries later.
+async function uploadFreshSnapshot(shareId) {
+  try {
+    const identity = await getIdentity();
+    const share = await dbGet('shares', shareId);
+    let state = await loadSyncState(shareId);
+    state = await pushShareOnce(share, state, identity);
+    const pulled = await pullShareOnce(share, state, identity);
+    // Never upload a snapshot from a device that lacks the profile locally
+    // (e.g. owner recovery without the backup's data restored): it would be
+    // empty and replace a good snapshot.
+    if (!pulled.share.profileId || !(await db.table('profiles').get(pulled.share.profileId))) return;
+    await createAndUploadSnapshot(pulled.share, identity, pulled.state.cursor);
+    await dbPut('shares', { ...pulled.share, lastSnapshotSeq: pulled.state.cursor, updatedAt: Date.now() });
+  } catch (err) {
+    console.error('[Calyx] failed to upload fresh snapshot', shareId, err);
+  }
+}
+
+// Unlinks the profile locally (if its row still exists) so future writes
+// are plain local-only again. Shared by leaveShare/stopSharing; tolerant of
+// a missing profile row (e.g. a restored backup or an unfinished bootstrap)
+// so the remaining cleanup always runs.
+async function unlinkShareProfile(profileId) {
+  if (!profileId) return;
+  if (await db.table('profiles').get(profileId)) await dbPatch('profiles', profileId, { shareId: null, updatedAt: Date.now() });
+  invalidateProfileShareCache(profileId);
+}
+
+// Member: local-only (no "leave" server route — the mailbox has no record
+// of who is "present" beyond the manifest, which only the owner can edit).
+// Unlinks the profile from the share so future local writes are plain
+// local-only again; existing synced data is kept.
+async function leaveShare(shareId) {
+  const share = await dbGet('shares', shareId);
+  if (!share) throw new Error('Share not found');
+  if (share.role === 'owner') throw new Error('The owner cannot leave — use Stop Sharing instead');
+  stopShareSync(shareId);
+  await unlinkShareProfile(share.profileId);
+  await dbPut('shares', { ...share, status: 'left', updatedAt: Date.now() });
+}
+
+// Owner: deletes all server-side data for the share, then unlinks the
+// profile locally and discards now-pointless outbox/syncState rows. Local
+// chat/message data is untouched. The server call is authoritative — if it
+// fails, local state is left unchanged so the owner can retry.
+async function stopSharing(shareId) {
+  const share = await dbGet('shares', shareId);
+  if (!share || share.role !== 'owner') throw new Error('Only the share owner can stop sharing');
+  const mailbox = createMailbox(share.serverUrl);
+  const ownerSigner = await getOwnerSigner(share);
+  await mailbox.deleteShare(shareId, ownerSigner);
+
+  stopShareSync(shareId);
+  await unlinkShareProfile(share.profileId);
+  await db.table('syncState').delete(shareId);
+  await db.table('outbox').where('shareId').equals(shareId).delete();
+  await dbPut('shares', { ...share, status: 'closed', updatedAt: Date.now() });
+}
+
+// A device that locally holds a share's owner private key can always
+// recover by self-signing a new manifest — this is an intentional,
+// unconditional property of owner-key possession, not an extra-factor
+// check. Accepted consequence: if a "replaced" owner device still has the
+// same restored key, it can equally recover its way back in later — owner
+// recovery security is exactly as strong as the `.calyx` backup protecting
+// that key, by design.
+async function needsOwnerRecovery(shareRow) {
+  return shareRow.role === 'owner' && !!shareRow.ownerPriv;
+}
+
+// Self-authorizes this (new) device as the share's owner device, replacing
+// whatever device was previously listed for the owner member (decision:
+// strict replace, not multi-device — consistent with "every device is its
+// own member"). Requires the owner key to still be present locally (restored
+// from a `.calyx` backup) and a local device identity on this
+// device (Settings → My Identity, created separately).
+async function recoverOwnerAccess(shareId) {
+  const share = await dbGet('shares', shareId);
+  if (!share || !(await needsOwnerRecovery(share))) throw new Error('Owner recovery is not available for this share');
+  const identity = await getIdentity();
+  if (!identity) throw new Error('Set up your device identity first (Settings → My Identity)');
+  const mailbox = createMailbox(share.serverUrl);
+  const ownerSigner = await getOwnerSigner(share);
+  const manifest = await mailbox.getManifest(shareId, ownerSigner);
+  if (!(await verifyManifestSignature(manifest))) throw new Error('Invalid manifest signature');
+  if (manifest.ownerPub !== toB64Url(share.ownerPub)) throw new Error('Manifest owner key does not match this backup');
+
+  const pkB64 = share.profileKeys[String(manifest.epoch)];
+  if (!pkB64) throw new Error(`No local copy of the profile key for epoch ${manifest.epoch} — recovery is not possible from this backup`);
+  const wrapped = await wrapProfileKeyForDevice(new Uint8Array(unb64(pkB64)), identity.deviceId, toB64Url(identity.kexPub));
+
+  // The owner member entry is rewritten with THIS device's own memberId (not
+  // the previous owner device's): every device is its own member, so
+  // the new device's authorMemberId stamps must match the manifest, and the
+  // old memberId is freed so the replaced device can later rejoin through
+  // the normal invite flow without an "already part of the share" collision.
+  const ownerMember = manifest.members.find(m => m.role === 'owner');
+  const pkBytes = new Uint8Array(unb64(pkB64));
+  const meta = await decryptManifestMeta(manifest.encryptedMeta, pkBytes, shareId, manifest.epoch);
+  delete meta.memberNames[ownerMember.memberId];
+  for (const device of ownerMember.devices) delete meta.deviceNames[device.deviceId];
+  meta.memberNames[identity.memberId] = identity.memberName;
+  meta.deviceNames[identity.deviceId] = identity.deviceName;
+
+  const wraps = { ...manifest.wraps, [identity.deviceId]: wrapped };
+  for (const device of ownerMember.devices) {
+    if (device.deviceId !== identity.deviceId) delete wraps[device.deviceId];
+  }
+  const newManifest = {
+    ...manifest, version: manifest.version + 1,
+    members: manifest.members.map(m => m.role === 'owner'
+      ? { memberId: identity.memberId, role: 'owner', devices: [{ deviceId: identity.deviceId, signPub: toB64Url(identity.signPub), kexPub: toB64Url(identity.kexPub) }] }
+      : m),
+    wraps,
+    encryptedMeta: await encryptManifestMeta(meta, pkBytes, shareId, manifest.epoch)
+  };
+  const signed = await signManifest(newManifest, share.ownerPriv);
+  await mailbox.putManifest(shareId, signed, ownerSigner);
+
+  const updated = { ...share, manifest: signed, memberId: identity.memberId, status: 'active', updatedAt: Date.now() };
+  await dbPut('shares', updated);
+  startShareSync(shareId, share.profileId);
+  await uploadFreshSnapshot(shareId);
+  return signed;
 }
 
 /* ---- One-time migration: seals every pre-encryption plaintext record ---- */
@@ -1749,7 +3555,7 @@ async function dbUpdatePlainWhere(table, index, value, changes) {
 // first; resume on an existing keyring: caller unlocks via device/password
 // first) before invoking this.
 async function sealRemainingPlaintextRecords(onProgress) {
-  const tableNames = db.tables.map(t => t.name).filter(n => n !== 'vault');
+  const tableNames = db.tables.map(t => t.name).filter(n => !LOCAL_ONLY_TABLES.includes(n));
   for (const name of tableNames) {
     const table = db.table(name);
     let offset = 0;
@@ -1786,7 +3592,7 @@ async function migratePlaintextDatabase(onProgress) {
 // migration interrupted by a prior crash — e.g. mid-way through sealing when
 // the keyring already exists, so detectVaultState() alone can't tell.
 async function hasUnsealedRecords() {
-  const tableNames = db.tables.map(t => t.name).filter(n => n !== 'vault');
+  const tableNames = db.tables.map(t => t.name).filter(n => !LOCAL_ONLY_TABLES.includes(n));
   for (const name of tableNames) {
     const count = await db.table(name).filter(r => !r.enc && !(name === 'settings' && SETTINGS_PLAINTEXT_KEYS.has(r.key))).count();
     if (count > 0) return true;
@@ -1796,7 +3602,7 @@ async function hasUnsealedRecords() {
 
 const BACKUP_FORMAT = 'calyx-backup';
 const BACKUP_VERSION = 5;
-const DB_SCHEMA_VERSION = 4;
+const DB_SCHEMA_VERSION = 5;
 const IMPORT_BATCH_SIZE = 500;
 
 const DEFAULT_SETTINGS = {
@@ -1835,7 +3641,7 @@ async function persistSetting(key, value) {
 /* ---------------------------------------------------------------------- */
 /* Backup Export / Import                                                  */
 /* Encrypted ".calyx" container (current) + legacy plaintext ".ndjson.gz"  */
-/* (v4, read-only) import path. See plans/encryption.md §8-9.              */
+/* (v4, read-only) import path. See docs/encryption.md §8-9.               */
 /* ---------------------------------------------------------------------- */
 const EXPORT_PAGE_SIZE = 500;
 const CALYX_ENC_MAGIC = 'CALYXENC';
@@ -1860,7 +3666,7 @@ function concatBytes(...arrs) {
 // Reads every table generically (future tables round-trip automatically),
 // decrypting each record first, and yields NDJSON lines: header, N records, footer.
 async function* generateBackupLines() {
-  const tableNames = db.tables.map(t => t.name).filter(n => n !== 'vault');
+  const tableNames = db.tables.map(t => t.name).filter(n => !LOCAL_ONLY_TABLES.includes(n));
   const counts = {};
   yield JSON.stringify({ type: 'header', format: BACKUP_FORMAT, version: BACKUP_VERSION, dbSchema: DB_SCHEMA_VERSION, exportedAt: new Date().toISOString() }) + '\n';
   for (const name of tableNames) {
@@ -2145,7 +3951,7 @@ async function* readNdjsonLinesFromStream(gzipByteStream) {
 // a factory so the file can be re-read (and re-decrypted) for Pass 2 without
 // re-prompting for a secret (the unwrapped file key is captured by closure).
 async function validateBackupFile(makeLines) {
-  const tableNames = new Set(db.tables.map(t => t.name).filter(n => n !== 'vault'));
+  const tableNames = new Set(db.tables.map(t => t.name).filter(n => !LOCAL_ONLY_TABLES.includes(n)));
   let sawHeader = false, sawFooter = false;
   const counts = {};
   for await (const line of makeLines()) {
@@ -2186,10 +3992,10 @@ async function validateBackupFile(makeLines) {
 // with the LOCAL vault's keys before being written (backup files are never
 // tied to the importing instance's encryption).
 async function writeBackupFile(makeLines, mode) {
-  const tableNames = db.tables.map(t => t.name).filter(n => n !== 'vault');
+  const tableNames = db.tables.map(t => t.name).filter(n => !LOCAL_ONLY_TABLES.includes(n));
 
   if (mode === 'replace') {
-    await db.transaction('rw', db.tables.filter(t => t.name !== 'vault'), async () => {
+    await db.transaction('rw', db.tables.filter(t => !LOCAL_ONLY_TABLES.includes(t.name)), async () => {
       for (const name of tableNames) {
         if (name === 'settings') {
           const secretRows = (await db.settings.toArray()).filter(r => isSecretKey(r.key));
@@ -2301,7 +4107,8 @@ const SettingsModal = {
       { id: 'providers', label: 'Providers & Models' },
       { id: 'memory', label: 'Memory & Context' },
       { id: 'documents', label: 'Documents & Output' },
-      { id: 'security', label: 'Security' }
+      { id: 'security', label: 'Security' },
+      { id: 'identity', label: 'My Identity' }
     ];
     const section = ref(props.initialSection);
     const security = inject('security');
@@ -2318,7 +4125,7 @@ const SettingsModal = {
 /* Chat list item component                                               */
 /* ---------------------------------------------------------------------- */
 const ChatListItem = {
-  props: { chat: { type: Object, required: true }, active: { type: Boolean, default: false } },
+  props: { chat: { type: Object, required: true }, active: { type: Boolean, default: false }, canEdit: { type: Boolean, default: true }, canDelete: { type: Boolean, default: true } },
   emits: ['select', 'rename', 'toggle-pin', 'delete'],
   template: document.getElementById('chat-list-item-template').innerHTML,
   setup(props, { emit }) {
@@ -2349,10 +4156,17 @@ const ChatListItem = {
 /* Message bubble component                                               */
 /* ---------------------------------------------------------------------- */
 const MessageBubble = {
-  props: { msg: { type: Object, required: true }, memories: { type: Array, default: () => [] }, chatIds: { type: Array, default: () => [] } },
+  props: {
+    msg: { type: Object, required: true }, memories: { type: Array, default: () => [] }, chatIds: { type: Array, default: () => [] },
+    author: { type: Object, default: null }, // shared chats only: { name, color, own }
+    readonly: { type: Boolean, default: false }
+  },
   emits: ['delete-memory', 'create-session', 'dismiss-session', 'open-chat'],
   template: document.getElementById('message-bubble-template').innerHTML,
   setup(props) {
+    const otherAuthor = computed(() => props.msg.role === 'user' && !!props.author && !props.author.own);
+    // Members may only edit their own records: acting on a proposal rewrites the assistant message.
+    const canActOnProposal = computed(() => !props.author || props.author.own || !props.readonly);
     const rendered = computed(() => {
       if (props.msg.role !== 'assistant') return '';
       return renderMarkdown(props.msg.content);
@@ -2376,7 +4190,7 @@ const MessageBubble = {
         imageUrls.value = urls;
       });
     }
-    return { rendered, msgMemories, titleDraft, sessionStillExists, imageUrls };
+    return { rendered, msgMemories, titleDraft, sessionStillExists, imageUrls, otherAuthor, canActOnProposal };
   },
   mounted() { this.highlightCode(); },
   updated() { this.highlightCode(); },
@@ -2467,7 +4281,286 @@ const app = createApp({
     const profilePromptDraft = ref('');
     const profileDeleteAlsoChats = ref(false);
 
+    /* ---- Shared profiles: per-share UI info, member restrictions, author styling ---- */
+    const identity = ref(null);
+    const shareInfo = ref({}); // shareId -> { role, ownerMemberId, names, members }
+    const shareRows = ref({}); // shareId -> { role, status, profileId, serverUrl } (no key material in reactive state)
+    const shareStatus = ref({}); // shareId -> { state: syncing|synced|offline|error, error, gap } (live, from the sync loop)
+
+    async function refreshShares() {
+      const info = {}, rows = {};
+      for (const s of await dbToArray('shares')) {
+        rows[s.id] = { role: s.role, status: s.status, profileId: s.profileId, serverUrl: s.serverUrl };
+        if (!s.manifest) continue; // pending-approval: nothing to resolve yet
+        const meta = await loadShareMeta(s);
+        info[s.id] = {
+          role: s.role,
+          ownerMemberId: s.manifest.members.find(m => m.role === 'owner')?.memberId,
+          names: meta.memberNames,
+          members: s.manifest.members.flatMap(m => m.devices.map(d => ({
+            memberId: m.memberId, role: m.role, deviceId: d.deviceId,
+            name: safeMemberName(meta.memberNames[m.memberId]), deviceName: safeMemberName(meta.deviceNames[d.deviceId])
+          })))
+        };
+      }
+      shareInfo.value = info;
+      shareRows.value = rows;
+    }
+    const SYNC_BADGES = {
+      idle: { cls: 'bg-slate-400', label: 'Not synced yet' },
+      syncing: { cls: 'bg-sky-500 animate-pulse', label: 'Syncing…' },
+      synced: { cls: 'bg-emerald-500', label: 'Synced' },
+      offline: { cls: 'bg-slate-400', label: 'Offline' },
+      error: { cls: 'bg-red-500', label: 'Sync error' }
+    };
+    function shareBadge(shareId) {
+      const row = shareId && shareRows.value[shareId];
+      if (!row) return null;
+      if (row.status === 'pending-approval') return { cls: 'bg-amber-500 animate-pulse', label: 'Awaiting owner approval' };
+      if (row.status === 'recovery-needed') return { cls: 'bg-amber-500', label: 'Owner recovery needed' };
+      if (row.status === 'rejoin') return { cls: 'bg-red-500', label: 'Rejoin required' };
+      if (row.status !== 'active') return null;
+      return SYNC_BADGES[shareStatus.value[shareId]?.state] || SYNC_BADGES.idle;
+    }
+    function profileShare(profileId) {
+      const shareId = profileId ? profiles.value.find(p => p.id === profileId)?.shareId : null;
+      return (shareId && shareInfo.value[shareId]) || null;
+    }
+    function isMemberProfile(profileId) { return profileShare(profileId)?.role === 'member'; }
+    // Members may only edit chats they authored; owners and unshared chats are unrestricted.
+    function canEditChat(chat) {
+      const info = profileShare(chat.profileId);
+      return !info || info.role === 'owner' || chat.authorMemberId === identity.value?.memberId;
+    }
+    function authorOf(msg) {
+      const info = currentShare.value;
+      if (!info) return null;
+      const id = msg.authorMemberId || info.ownerMemberId; // pre-share records carry no author: the owner wrote them
+      const own = id === identity.value?.memberId;
+      return { own, color: memberColor(id), name: safeMemberName(own ? identity.value.memberName : info.names[id]) };
+    }
+
     const currentChat = computed(() => chats.value.find(c => c.id === currentChatId.value) || null);
+    const currentShare = computed(() => profileShare(currentChat.value?.profileId));
+    const isSharedChat = computed(() => !!currentShare.value);
+    const currentIsMember = computed(() => currentShare.value?.role === 'member');
+    const assignableProfiles = computed(() => profiles.value.filter(p => !isMemberProfile(p.id)));
+    const profileReadonly = computed(() => !!editingProfile.value && isMemberProfile(editingProfile.value.id));
+    const hasApiKey = computed(() => !!(settings.selectedProvider === 'anthropic' ? settings.anthropicApiKey
+      : settings.selectedProvider === 'gemini' ? settings.geminiApiKey : settings.openaiApiKey));
+    const cannotSend = computed(() => !currentChat.value || streaming.value
+      || (!inputText.value.trim() && !attachments.value.length && !pendingDocIds.value.length));
+    watch(() => currentChat.value?.profileId, id => setCurrentOpenProfile(id), { immediate: true });
+
+    /* ---- Sharing panel, join flow, sync badge ---- */
+    const sharing = reactive({ serverUrl: '', createSecret: '', busy: false, error: '', invite: '', pending: [], names: {} });
+    const showJoin = ref(false);
+    const join = reactive({ invite: '', shareId: '', busy: false, error: '' });
+    const mySafetyCode = ref('');
+    const editingShare = computed(() => {
+      const id = editingProfile.value?.shareId;
+      return id && shareRows.value[id] ? { id, ...shareRows.value[id] } : null;
+    });
+    const editingBadge = computed(() => shareBadge(editingShare.value?.id) || { cls: 'bg-slate-400', label: '' });
+    const editingSync = computed(() => shareStatus.value[editingShare.value?.id] || null);
+    const editingMembers = computed(() => shareInfo.value[editingShare.value?.id]?.members || []);
+    const pendingJoinShares = computed(() => Object.entries(shareRows.value).filter(([, s]) => s.status === 'pending-approval').map(([id]) => ({ id })));
+    const sharingBlocker = computed(() => {
+      if (identitySupported.value === false) return "This browser lacks the cryptography required for shared profiles (Ed25519/X25519).";
+      if (identitySupported.value === null) return 'Checking browser support…';
+      if (!hasPasswordProtection.value) return 'Sharing requires password protection (Settings → Security).';
+      if (!identity.value) return 'Create your identity first (Settings → My identity).';
+      return '';
+    });
+
+    watch(identity, async id => {
+      mySafetyCode.value = id ? await computeSafetyCode(new Uint8Array(unb64(id.signPub)), new Uint8Array(unb64(id.kexPub))) : '';
+    }, { immediate: true });
+
+    onShareSyncState = (shareId, state, detail = {}) => {
+      if (state === 'changed') { refreshShares().catch(() => {}); return; }
+      const next = { state, error: detail.error || '', gap: !!detail.gap };
+      const prev = shareStatus.value[shareId];
+      if (state === 'syncing' && prev?.state === 'synced') return; // routine 3 s polls: no badge flicker
+      if (prev && prev.state === next.state && prev.error === next.error && prev.gap === next.gap) return;
+      shareStatus.value = { ...shareStatus.value, [shareId]: next };
+    };
+
+    function resetSharing() {
+      Object.assign(sharing, { createSecret: '', busy: false, error: '', invite: '', pending: [], names: {} });
+    }
+    async function sharingAction(fn, okMessage) {
+      sharing.error = ''; sharing.busy = true;
+      try { await fn(); if (okMessage) showToast(okMessage); }
+      catch (err) { sharing.error = err.message; }
+      finally { sharing.busy = false; }
+    }
+    // Re-reads the profile row (its shareId changed) so the open editor reflects the new state.
+    async function reloadSharedState(profileId) {
+      await refreshProfiles();
+      await refreshShares();
+      editingProfile.value = profiles.value.find(p => p.id === profileId) || null;
+    }
+    function openSharingSettings() {
+      showProfileEditor.value = false; showJoin.value = false;
+      settingsSection.value = hasPasswordProtection.value ? 'identity' : 'security';
+      showSettings.value = true;
+    }
+
+    function startSharingSubmit() {
+      const profileId = editingProfile.value.id;
+      return sharingAction(async () => {
+        await startSharing(profileId, sharing.serverUrl, sharing.createSecret);
+        sharing.createSecret = '';
+        await reloadSharedState(profileId);
+      }, 'Sharing started');
+    }
+    function syncNow() {
+      const id = editingShare.value.id;
+      return sharingAction(async () => { await runShareSyncCycle(id); await refreshShares(); });
+    }
+    function recoverAccess() {
+      const id = editingShare.value.id;
+      return sharingAction(async () => { await recoverOwnerAccess(id); await refreshShares(); }, 'Owner access recovered');
+    }
+    function createInvite() {
+      const id = editingShare.value.id;
+      return sharingAction(async () => { sharing.invite = await createShareInvite(id); });
+    }
+    function copyInvite() {
+      navigator.clipboard.writeText(sharing.invite);
+      showToast('Invite copied');
+    }
+    async function refreshPending(shareId, manual = false) {
+      try {
+        const joins = await listPendingJoins(shareId);
+        if (editingShare.value?.id !== shareId) return;
+        for (const j of joins) sharing.names[j.joinId] ||= { memberName: '', deviceName: '' };
+        sharing.pending = joins;
+      } catch (err) {
+        if (manual) sharing.error = err.message;
+      }
+    }
+    function approvePending(j) {
+      const id = editingShare.value.id;
+      const n = sharing.names[j.joinId];
+      if (!n.memberName || !n.deviceName) { sharing.error = 'Member name and device name are required'; return; }
+      return sharingAction(async () => {
+        await approveJoin(id, j, n.memberName, n.deviceName);
+        await refreshShares();
+        await refreshPending(id);
+      }, 'Member approved');
+    }
+    function rejectPending(j) {
+      const id = editingShare.value.id;
+      return sharingAction(async () => { await rejectJoin(id, j.joinId); await refreshPending(id); });
+    }
+    function removeMemberConfirm(m) {
+      if (!confirm(`Remove ${m.name} (${m.deviceName})? The profile key is rotated; they keep what they already synced.`)) return;
+      const id = editingShare.value.id;
+      return sharingAction(async () => { await removeMember(id, m.memberId); await refreshShares(); }, 'Member removed');
+    }
+    function leaveConfirm() {
+      if (!confirm('Leave this shared profile? Your local copy is kept but stops syncing.')) return;
+      const id = editingShare.value.id, profileId = editingProfile.value.id;
+      return sharingAction(async () => { await leaveShare(id); await reloadSharedState(profileId); }, 'Left shared profile');
+    }
+    function stopConfirm() {
+      if (!confirm('Stop sharing? All server data is deleted and every member stops syncing. Your local copy is kept.')) return;
+      const id = editingShare.value.id, profileId = editingProfile.value.id;
+      return sharingAction(async () => { await stopSharing(id); await reloadSharedState(profileId); }, 'Sharing stopped');
+    }
+
+    // Pending join requests of the open owner panel: loaded on open, then every 10 s.
+    let pendingTimer = null;
+    watch(() => showProfileEditor.value && editingShare.value?.role === 'owner' && editingShare.value.status === 'active' ? editingShare.value.id : null, id => {
+      clearInterval(pendingTimer); pendingTimer = null;
+      sharing.pending = [];
+      if (!id) return;
+      refreshPending(id);
+      pendingTimer = setInterval(() => refreshPending(id), 10000);
+    }, { immediate: true });
+
+    function openJoin() {
+      Object.assign(join, { invite: '', shareId: '', busy: false, error: '' });
+      showProfileEditor.value = false; showJoin.value = true; sidebarOpen.value = false;
+    }
+    function closeJoin() { showJoin.value = false; join.invite = ''; }
+    async function submitJoin() {
+      join.error = ''; join.busy = true;
+      try {
+        const row = await joinSharedProfile(join.invite);
+        join.shareId = row.id; join.invite = '';
+        await refreshShares();
+      } catch (err) {
+        join.error = err.message;
+      } finally {
+        join.busy = false;
+      }
+    }
+    async function cancelJoin(shareId) {
+      if (!confirm('Cancel this join request?')) return;
+      await dbDelete('shares', shareId);
+      await refreshShares();
+      if (join.shareId === shareId) showJoin.value = false;
+    }
+
+    // While any join awaits owner approval (survives modal close/reload), poll every 3 s.
+    let joinPollTimer = null, joinPolling = false;
+    async function pollPendingJoins() {
+      if (joinPolling || document.hidden) return;
+      joinPolling = true;
+      try {
+        for (const { id } of pendingJoinShares.value) {
+          try {
+            if (!(await pollJoinApproval(id))) continue;
+            await refreshShares();
+            if (join.shareId === id) showJoin.value = false;
+            showToast('Join approved — syncing');
+            runShareSyncCycle(id);
+          } catch (err) {
+            console.error('[Calyx] join approval poll failed', id, err);
+          }
+        }
+      } finally {
+        joinPolling = false;
+      }
+    }
+    watch(() => pendingJoinShares.value.map(s => s.id).join(), ids => {
+      clearInterval(joinPollTimer); joinPollTimer = null;
+      if (ids) joinPollTimer = setInterval(pollPendingJoins, 3000);
+    }, { immediate: true });
+
+    // A shared-chat turn asked for an AI reply but no assistant turn follows it yet
+    // (the local streaming bubble covers the sender's own in-flight request).
+    // Requests older than 10 min are treated as abandoned (e.g. the sender reloaded mid-stream).
+    const WAITING_FOR_AI_MAX_MS = 600000;
+    const waitingForAi = computed(() => {
+      if (!isSharedChat.value || streaming.value) return null;
+      const list = messages.value;
+      const idx = list.findLastIndex(m => m.role === 'user' && m.aiRequested);
+      if (idx < 0 || Date.now() - list[idx].createdAt > WAITING_FOR_AI_MAX_MS) return null;
+      return list.slice(idx + 1).some(m => m.role === 'assistant') ? null : authorOf(list[idx]);
+    });
+
+    // Divider above each run of late-synced turns by one author: msgId -> text.
+    const lateDividers = computed(() => {
+      const out = {}, runs = [];
+      let cur = null;
+      if (isSharedChat.value) for (const m of messages.value) {
+        if (!m.syncedAt) { cur = null; continue; }
+        const key = `${m.role}|${m.authorMemberId || ''}`;
+        if (!cur || cur.key !== key) { cur = { key, first: m, n: 0, from: m.createdAt, to: m.createdAt, synced: m.syncedAt }; runs.push(cur); }
+        cur.n++;
+        cur.from = Math.min(cur.from, m.createdAt);
+        cur.to = Math.max(cur.to, m.createdAt);
+        cur.synced = Math.max(cur.synced, m.syncedAt);
+      }
+      for (const r of runs) {
+        out[r.first.id] = `${r.n} ${r.n > 1 ? 'turns' : 'turn'} from ${authorOf(r.first).name}${r.first.role === 'assistant' ? ' (AI reply)' : ''}, written ${fmtLocal(r.from)} – ${fmtLocal(r.to)}, synced ${fmtLocal(r.synced)}`;
+      }
+      return out;
+    });
     const chatIds = computed(() => chats.value.map(c => c.id));
     const chatFilesTokens = computed(() => chatFiles.value.reduce((s, f) => s + f.tokens, 0));
     const chatMemoriesDesc = computed(() => [...chatMemories.value].sort((a, b) => b.createdAt - a.createdAt));
@@ -2478,7 +4571,7 @@ const app = createApp({
       const list = q ? chats.value.filter(c => c.title.toLowerCase().includes(q)) : chats.value;
       const sorted = [...list].sort((a, b) => b.updatedAt - a.updatedAt);
       const groups = profiles.value.map(p => ({
-        id: p.id, name: p.name, profile: p,
+        id: p.id, name: p.name, profile: p, badge: shareBadge(p.shareId),
         pinned: sorted.filter(c => c.profileId === p.id && c.isPinned),
         unpinned: sorted.filter(c => c.profileId === p.id && !c.isPinned)
       }));
@@ -2558,7 +4651,7 @@ const app = createApp({
       if (el) el.scrollTop = el.scrollHeight;
     }
 
-    async function createChat() {
+    async function createChat(profileId = null) {
       const now = Date.now();
       const id = crypto.randomUUID();
       await dbAdd('chats', {
@@ -2567,7 +4660,7 @@ const app = createApp({
         createdAt: now,
         updatedAt: now,
         isPinned: false,
-        profileId: null
+        profileId
       });
       await refreshChats();
       await selectChat(id);
@@ -2589,24 +4682,32 @@ const app = createApp({
         const originChat = await dbGet('chats', msg.chatId);
         if (!originChat || !originChat.profileId) throw new Error('Origin chat is no longer in a profile');
         const fullMsg = await dbGet('messages', msg.id);
-        const newChatRecord = await seal('chats', { id: newChatId, title: finalTitle, createdAt: now, updatedAt: now, isPinned: false, profileId: originChat.profileId });
-        const decisionMemory = await seal('memories', {
+        const newChat = { id: newChatId, title: finalTitle, createdAt: now, updatedAt: now, isPinned: false, profileId: originChat.profileId };
+        const decisionMemory = {
           id: crypto.randomUUID(), chatId: originChat.id, category: 'decision',
           content: `Decided on ${fmtUTC(now)} to explore "${finalTitle}" in a separate session: ${proposal.purpose}`,
           when: null, source: 'user', pinned: false, sourceMessageId: msg.id, createdAt: now, updatedAt: now
-        });
-        const goalMemory = await seal('memories', {
+        };
+        const goalMemory = {
           id: crypto.randomUUID(), chatId: newChatId, category: 'goal',
           content: `Session opened from session "${originChat.title}" on ${fmtUTC(now)} to explore: ${proposal.purpose}`,
           when: null, source: 'user', pinned: false, sourceMessageId: null, createdAt: now, updatedAt: now
-        });
-        const updatedMsg = await seal('messages', { ...fullMsg, sessionProposal: { ...proposal, title: finalTitle, status: 'created', chatId: newChatId } });
+        };
+        const updatedMsg = { ...fullMsg, sessionProposal: { ...proposal, title: finalTitle, status: 'created', chatId: newChatId } };
+        const chatOp = await prepareWriteCapture('chats', newChat, true);
+        const decisionOp = await prepareWriteCapture('memories', decisionMemory, true);
+        const goalOp = await prepareWriteCapture('memories', goalMemory, true);
+        const msgOp = await prepareWriteCapture('messages', updatedMsg, false);
+        const [newChatRecord, decisionRecord, goalRecord, updatedMsgRecord] = await Promise.all([
+          seal('chats', newChat), seal('memories', decisionMemory), seal('memories', goalMemory), seal('messages', updatedMsg)
+        ]);
         await db.transaction('rw', db.chats, db.memories, db.messages, async () => {
           await db.chats.add(newChatRecord);
-          await db.memories.add(decisionMemory);
-          await db.memories.add(goalMemory);
-          await db.messages.put(updatedMsg);
+          await db.memories.add(decisionRecord);
+          await db.memories.add(goalRecord);
+          await db.messages.put(updatedMsgRecord);
         });
+        for (const op of [chatOp, decisionOp, goalOp, msgOp]) await appendOutboxOp(op);
         updateMessageProposal(msg.id, { title: finalTitle, status: 'created', chatId: newChatId });
         await refreshChats();
         if (currentChatId.value === msg.chatId) await refreshChatMemories();
@@ -2648,11 +4749,39 @@ const app = createApp({
     }
 
     async function togglePin(chat) {
-      await dbUpdatePlainWhere('chats', 'id', chat.id, { isPinned: !chat.isPinned, updatedAt: Date.now() });
+      await dbPatch('chats', chat.id, { isPinned: !chat.isPinned, updatedAt: Date.now() });
       await refreshChats();
     }
 
+    // Tombstones for one synced table's rows in a chat being cascade-deleted.
+    // segments/digests are intentionally excluded (not synced).
+    async function cascadeTombstonesByChat(table, chatId, shareId, identity) {
+      const rows = await db.table(table).where('chatId').equals(chatId).toArray();
+      const tombstones = [], ops = [];
+      for (const row of rows) {
+        const hlc = nextHlc(identity.deviceId);
+        tombstones.push({ id: `${table}:${row.id}`, table, recordId: row.id, hlc, shareId });
+        ops.push({ id: crypto.randomUUID(), shareId, table, op: 'delete', recordId: row.id, data: null, hlc, createdAt: Date.now() });
+      }
+      return { tombstones, ops };
+    }
+
     async function deleteChatInternal(chatId) {
+      const shareId = await resolveChatShareId(chatId);
+      const tombstones = [], ops = [];
+      if (shareId) {
+        const identity = await getIdentity();
+        if (!identity) throw new Error('Device identity required to delete records in a shared profile');
+        const share = await dbGet('shares', shareId);
+        if (!share || share.role !== 'owner') throw new Error('Only the share owner can delete records from a shared profile');
+        for (const table of ['messages', 'files', 'memories', 'images']) {
+          const res = await cascadeTombstonesByChat(table, chatId, shareId, identity);
+          tombstones.push(...res.tombstones); ops.push(...res.ops);
+        }
+        const hlc = nextHlc(identity.deviceId);
+        tombstones.push({ id: `chats:${chatId}`, table: 'chats', recordId: chatId, hlc, shareId });
+        ops.push({ id: crypto.randomUUID(), shareId, table: 'chats', op: 'delete', recordId: chatId, data: null, hlc, createdAt: Date.now() });
+      }
       await db.transaction('rw', db.chats, db.messages, db.files, db.memories, db.segments, db.digests, db.images, async () => {
         await db.messages.where('chatId').equals(chatId).delete();
         await db.files.where('chatId').equals(chatId).delete();
@@ -2662,6 +4791,9 @@ const app = createApp({
         await db.images.where('chatId').equals(chatId).delete();
         await db.chats.delete(chatId);
       });
+      invalidateChatProfileCache(chatId);
+      if (tombstones.length) await dbBulkPut('tombstones', tombstones);
+      for (const op of ops) await appendOutboxOp(op);
     }
 
     async function deleteChat(chat) {
@@ -2700,6 +4832,9 @@ const app = createApp({
       profileNameDraft.value = profile ? profile.name : '';
       profilePromptDraft.value = profile ? (profile.systemPrompt || '') : '';
       profileDeleteAlsoChats.value = false;
+      resetSharing();
+      sharing.serverUrl ||= Object.values(shareRows.value)[0]?.serverUrl || '';
+      refreshShares();
       showProfileEditor.value = true;
     }
 
@@ -2736,16 +4871,16 @@ const app = createApp({
           currentSegments.value = [];
         }
       } else {
-        await dbUpdatePlainWhere('chats', 'profileId', profile.id, { profileId: null, updatedAt: Date.now() });
+        await dbPatchWhere('chats', 'profileId', profile.id, { profileId: null, updatedAt: Date.now() });
       }
-      await db.profiles.delete(profile.id);
+      await dbDelete('profiles', profile.id);
       showProfileEditor.value = false;
       await refreshProfiles();
       await refreshChats();
     }
 
     async function setChatProfile(chat, profileId) {
-      await dbUpdatePlainWhere('chats', 'id', chat.id, { profileId, updatedAt: Date.now() });
+      await dbPatch('chats', chat.id, { profileId, updatedAt: Date.now() });
       await refreshChats();
     }
 
@@ -2781,12 +4916,12 @@ const app = createApp({
     }
 
     async function toggleMemoryPin(m) {
-      await dbUpdatePlainWhere('memories', 'id', m.id, { pinned: !m.pinned, updatedAt: Date.now() });
+      await dbPatch('memories', m.id, { pinned: !m.pinned, updatedAt: Date.now() });
       await refreshChatMemories();
     }
 
     async function deleteMemory(m) {
-      await db.memories.delete(m.id);
+      await dbDelete('memories', m.id);
       await refreshChatMemories();
       if (memoryTab.value === 'profile') await refreshProfileMemoriesList();
     }
@@ -2952,33 +5087,51 @@ const app = createApp({
         : 1;
       const calyxContext = `<calyx_context>\nCurrent date/time: ${fmtUTC(Date.now())} (user local: ${localNowMeta()})\n${profile ? `Profile: ${escapeXml(profile.name)}\n` : ''}Session: #${sessionN} (${fmtUTC(chat.createdAt)})\n</calyx_context>`;
 
-      const historyMsgs = await Promise.all(rawMessages.map(async m => {
+      // Shared profiles (docs/sharing.md §5): author-name prefixes,
+      // HLC ordering, merged consecutive turns, <sync_note> for late blocks.
+      const share = profile?.shareId ? await dbGet('shares', profile.shareId) : null;
+      let nameOf = null, syncNote = '';
+      if (share) {
+        const identity = await getIdentity();
+        const names = await loadShareMemberNames(share);
+        const ownerMemberId = share.manifest.members.find(mem => mem.role === 'owner')?.memberId;
+        nameOf = (memberId) => {
+          const id = memberId || ownerMemberId; // pre-share records carry no author: the owner wrote them
+          return safeMemberName(id === identity?.memberId ? identity.memberName : names[id]);
+        };
+        rawMessages.sort((a, b) => compareHlc(messageHlcKey(a), messageHlcKey(b)));
+        syncNote = buildSyncNote(rawMessages.filter(m => m.syncedAt), nameOf);
+      }
+
+      let historyMsgs = await Promise.all(rawMessages.map(async m => {
         const imageIds = (m.attachments || []).filter(a => a.type === 'image').map(a => a.imageId).filter(Boolean);
         const images = imageIds.length
           ? (await dbBulkGet('images', imageIds)).filter(Boolean).map(img => ({ mimeType: img.mimeType, data: img.data }))
           : [];
+        const prefix = nameOf ? `[${nameOf(m.authorMemberId)} · ${fmtUTC(m.createdAt)}]` : `[${fmtUTC(m.createdAt)}]`;
         return {
           role: m.role,
-          content: m.role === 'user' ? `[${fmtUTC(m.createdAt)}] ${m.content}` : m.content,
+          content: m.role === 'user' ? `${prefix} ${m.content}` : m.content,
           ...(images.length ? { images } : {})
         };
       }));
+      if (share) historyMsgs = composeSharedHistory(historyMsgs);
 
       const branchingEnabled = !!(profile && settings.branchSessions);
 
       return {
-        protocol: branchingEnabled ? `${PROTOCOL_BLOCK}\n${BRANCHING_BLOCK}` : PROTOCOL_BLOCK,
+        protocol: PROTOCOL_BLOCK + (branchingEnabled ? `\n${BRANCHING_BLOCK}` : '') + (share ? SHARED_PROFILE_BLOCK : ''),
         mainPrompt: settings.systemPrompt || '',
         personaPrompt: profile?.systemPrompt || '',
         docsBlock, otherDigestsBlock, profileMemoriesBlock, recalledBlock,
-        summaryBlock, sessionMemoriesBlock, calyxContext,
+        summaryBlock, sessionMemoriesBlock, syncNote, calyxContext,
         historyMsgs, overCapWarned, branchingEnabled
       };
     }
 
     function buildFlatSystemText(ctx) {
       return [ctx.protocol, ctx.mainPrompt, ctx.personaPrompt, ctx.docsBlock, ctx.otherDigestsBlock,
-        ctx.profileMemoriesBlock, ctx.summaryBlock, ctx.sessionMemoriesBlock, ctx.recalledBlock, ctx.calyxContext]
+        ctx.profileMemoriesBlock, ctx.summaryBlock, ctx.sessionMemoriesBlock, ctx.recalledBlock, ctx.syncNote, ctx.calyxContext]
         .filter(Boolean).join('\n\n');
     }
 
@@ -2991,7 +5144,7 @@ const app = createApp({
       const block5 = [ctx.otherDigestsBlock, ctx.profileMemoriesBlock].filter(Boolean).join('\n');
       if (block5) blocks.push({ type: 'text', text: block5, cache_control: { type: 'ephemeral' } });
       if (ctx.summaryBlock) blocks.push({ type: 'text', text: ctx.summaryBlock, cache_control: { type: 'ephemeral' } });
-      const volatile = [ctx.sessionMemoriesBlock, ctx.recalledBlock, ctx.calyxContext].filter(Boolean).join('\n');
+      const volatile = [ctx.sessionMemoriesBlock, ctx.recalledBlock, ctx.syncNote, ctx.calyxContext].filter(Boolean).join('\n');
       if (volatile) blocks.push({ type: 'text', text: volatile });
       return blocks;
     }
@@ -3069,7 +5222,7 @@ const app = createApp({
     }
 
     async function removeChatFile(id) {
-      await db.files.delete(id);
+      await dbDelete('files', id);
       chatFiles.value = chatFiles.value.filter(f => f.id !== id);
       pendingDocIds.value = pendingDocIds.value.filter(i => i !== id);
     }
@@ -3082,7 +5235,8 @@ const app = createApp({
     }
 
     /* ---- Sending & streaming ---- */
-    async function sendMessage() {
+    // askAi=false ("Add to chat", shared chats only): store the turn, no model call.
+    async function sendMessage(askAi = true) {
       if (!currentChat.value || streaming.value) return;
       const text = inputText.value.trim();
       if (!text && !attachments.value.length && !pendingDocIds.value.length) return;
@@ -3115,6 +5269,7 @@ const app = createApp({
         content,
         createdAt: now,
         updatedAt: now,
+        ...(isSharedChat.value ? { aiRequested: askAi } : {}),
         attachments: [
           ...pendingDocIds.value.map(id => {
             const f = chatFiles.value.find(x => x.id === id);
@@ -3134,10 +5289,11 @@ const app = createApp({
       await nextTick(); scrollToBottom();
 
       // Auto-name chat after first user message
-      if (messages.value.length === 1 && currentChat.value.title === 'New Chat') {
+      if (messages.value.length === 1 && currentChat.value.title === 'New Chat' && canEditChat(currentChat.value)) {
         const autoTitle = autoTitleSource.slice(0, 40) + (autoTitleSource.length > 40 ? '…' : '');
         await renameChat(currentChat.value, autoTitle);
       }
+      if (!askAi) return;
 
       streaming.value = true;
       streamingContent.value = '';
@@ -3197,19 +5353,26 @@ const app = createApp({
           content: cleaned,
           createdAt: asstNow,
           updatedAt: asstNow,
+          model: settings.selectedModel,
           attachments: [],
           memoryIds,
           sessionProposal: proposal
         };
         await dbAdd('messages', asstMsg);
         messages.value.push(asstMsg);
-        await dbUpdatePlainWhere('chats', 'id', currentChatId.value, { updatedAt: Date.now() });
+        await dbPatch('chats', currentChatId.value, { updatedAt: Date.now() });
         await refreshChats();
         if (memoryIds.length) await refreshChatMemories();
 
         await maybeAutoCompact();
       } catch (err) {
         showToast(err.message, 'error');
+        if (userMsg.aiRequested) {
+          // No reply will come: don't leave a perpetual "waiting for AI" marker on every device.
+          await dbPatch('messages', userMsg.id, { aiRequested: false, updatedAt: Date.now() }).catch(() => {});
+          const i = messages.value.findIndex(m => m.id === userMsg.id);
+          if (i !== -1) messages.value[i] = { ...messages.value[i], aiRequested: false };
+        }
       } finally {
         streaming.value = false;
         streamingContent.value = '';
@@ -3281,6 +5444,10 @@ const app = createApp({
     const minPasswordLength = MIN_PASSWORD_LENGTH;
     let idleTimer = null;
 
+    /* ---- Device identity (My identity settings panel) ---- */
+    const identitySupported = ref(null);
+    const identityForm = reactive({ memberName: '', deviceName: '', error: '' });
+
     function clearIdleTimer() { if (idleTimer) clearTimeout(idleTimer); idleTimer = null; }
     function resetIdleTimer() {
       clearIdleTimer();
@@ -3301,16 +5468,45 @@ const app = createApp({
       applyTheme();
       await refreshProfiles();
       await refreshChats();
+      identity.value = await getIdentity();
+      if (identity.value) { identityForm.memberName = identity.value.memberName; identityForm.deviceName = identity.value.deviceName; }
+      await refreshShares();
       vaultState.value = 'ready';
       resetIdleTimer();
+      startAllShareSync();
     }
 
+    // After remote ops land, re-read visible state so buildContextForChat
+    // never works from stale in-memory messages/segments (stale-segment
+    // deletion). No scroll jump, unlike loadMessages.
+    onRemoteApplied = async () => {
+      if (!VAULT.unlocked) return;
+      await refreshProfiles();
+      await refreshChats();
+      await refreshShares();
+      if (!currentChatId.value) return;
+      if (!currentChat.value) { currentChatId.value = null; messages.value = []; chatFiles.value = []; chatMemories.value = []; currentSegments.value = []; return; }
+      const id = currentChatId.value;
+      const [msgs, files] = await Promise.all([
+        dbWhereEquals('messages', 'chatId', id, 'createdAt'),
+        dbWhereEquals('files', 'chatId', id, 'createdAt')
+      ]);
+      if (currentChatId.value !== id) return;
+      messages.value = msgs;
+      chatFiles.value = files;
+      await refreshChatMemories();
+      await refreshSegments();
+    };
+
     function lockVaultNow() {
+      stopAllShareSync();
       lockVault();
       chats.value = []; profiles.value = []; currentChatId.value = null; messages.value = [];
       chatMemories.value = []; currentSegments.value = []; chatFiles.value = []; pendingDocIds.value = [];
-      showSettings.value = false; showMemoryPanel.value = false;
+      showSettings.value = false; showMemoryPanel.value = false; showProfileEditor.value = false; showJoin.value = false;
+      shareStatus.value = {}; shareRows.value = {}; resetSharing();
       recoveryKeyDisplay.value = null; Object.assign(securityForm, emptySecurityForm);
+      identity.value = null; shareInfo.value = {}; Object.assign(identityForm, { memberName: '', deviceName: '', error: '' });
       clearIdleTimer();
       vaultState.value = 'locked';
     }
@@ -3475,10 +5671,37 @@ const app = createApp({
       });
     }
 
+    async function submitCreateIdentity() {
+      identityForm.error = '';
+      const memberName = identityForm.memberName.trim();
+      const deviceName = identityForm.deviceName.trim();
+      if (!memberName || !deviceName) { identityForm.error = 'Both fields are required'; return; }
+      try {
+        identity.value = await generateDeviceIdentity(memberName, deviceName);
+        showToast('Identity created');
+      } catch (err) {
+        identityForm.error = err.message;
+      }
+    }
+
+    async function submitSaveIdentityNames() {
+      identityForm.error = '';
+      const memberName = identityForm.memberName.trim();
+      const deviceName = identityForm.deviceName.trim();
+      if (!memberName || !deviceName) { identityForm.error = 'Both fields are required'; return; }
+      try {
+        identity.value = await updateIdentityNames(memberName, deviceName);
+        showToast('Identity updated');
+      } catch (err) {
+        identityForm.error = err.message;
+      }
+    }
+
     provide('security', {
       hasPasswordProtection, recoveryKeyDisplay, securityForm,
       submitSetPassword, submitChangePassword, submitRemovePassword, submitRegenerateRecoveryKey,
-      copyRecoveryKey, downloadRecoveryKey
+      copyRecoveryKey, downloadRecoveryKey,
+      identity, identitySupported, identityForm, submitCreateIdentity, submitSaveIdentityNames
     });
 
     onMounted(async () => {
@@ -3487,12 +5710,16 @@ const app = createApp({
         pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.0.379/legacy/build/pdf.worker.min.js';
       }
       ['mousedown', 'keydown', 'touchstart', 'scroll'].forEach(evt => window.addEventListener(evt, resetIdleTimer, { passive: true }));
+      detectEd25519Support().then(supported => { identitySupported.value = supported; });
+      if (!identityForm.deviceName) identityForm.deviceName = guessDeviceName();
       await initVault();
     });
 
     return {
       settings, showSettings, settingsSection, sidebarOpen, searchQuery, toasts, memoryCategories,
       chats, chatIds, profiles, currentChatId, currentChat, messages,
+      isSharedChat, currentIsMember, assignableProfiles, profileReadonly, hasApiKey, cannotSend,
+      waitingForAi, lateDividers, canEditChat, isMemberProfile, authorOf,
       groupedChats, currentSessionInfo,
       chatMemories, chatMemoriesDesc, currentSegments, showSegmentsViewer, compacting,
       streaming, streamingContent, streamingDisplay, inputText, attachments,
@@ -3501,6 +5728,11 @@ const app = createApp({
       showMemoryPanel, memoryTab, profileMemoriesList, editingMemoryId, memoryDraft,
       newMemoryCategory, newMemoryWhen, newMemoryContent,
       showProfileEditor, editingProfile, profileNameDraft, profilePromptDraft, profileDeleteAlsoChats,
+      identity, identitySupported, memberColor, sharing, showJoin, join, mySafetyCode,
+      editingShare, editingBadge, editingSync, editingMembers, pendingJoinShares, sharingBlocker,
+      openSharingSettings, startSharingSubmit, syncNow, recoverAccess, createInvite, copyInvite, refreshPending,
+      approvePending, rejectPending, removeMemberConfirm, leaveConfirm, stopConfirm,
+      openJoin, closeJoin, submitJoin, cancelJoin,
       showImportModal, importMode, importFileInput,
       saveSetting, toggleTheme,
       createChat, selectChat, renameChat, togglePin, deleteChat,
