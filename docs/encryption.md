@@ -66,7 +66,8 @@ stateDiagram-v2
   Detect --> Locked: keyring password only
   FirstRun --> Ready: Continue without password
   FirstRun --> SetPassword: Set password recommended
-  SetPassword --> ShowRecovery --> Ready
+  SetPassword --> ShowRecovery
+  ShowRecovery --> Ready
   Migrate --> AutoUnlock
   AutoUnlock --> Ready
   Locked --> Ready: password or recovery key
