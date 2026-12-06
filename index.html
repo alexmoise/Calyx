@@ -377,6 +377,16 @@
             @keydown.enter.exact.prevent="sendMessage(!isSharedChat || hasApiKey)"
             @input="autoResizeInput"
             class="autosize flex-1 bg-transparent focus:outline-none text-sm pointer-coarse:text-base leading-6 placeholder:text-slate-400 disabled:cursor-not-allowed"></textarea>
+          <div class="shrink-0 flex items-center gap-1">
+            <icon v-if="agentResolution.fallback" name="TriangleAlert" :size="14" :title="agentResolution.fallback" class="text-amber-500"></icon>
+            <select :value="agentResolution.agent?.id || ''" @change="setChatAgent($event.target.value)" :disabled="!currentChat || streaming"
+              :title="agentResolution.fallback || 'Agent'" aria-label="Agent"
+              class="max-w-28 sm:max-w-40 h-8 rounded-lg border bg-transparent px-1.5 text-xs disabled:opacity-40 pointer-coarse:tap-target"
+              :class="agentResolution.fallback ? 'border-amber-500 text-amber-600 dark:text-amber-400' : 'border-slate-300 dark:border-slate-700 text-slate-500 dark:text-slate-300'">
+              <option value="">Default</option>
+              <option v-for="a in agents" :key="a.id" :value="a.id">{{ a.name }}</option>
+            </select>
+          </div>
           <button v-if="isSharedChat" @click="sendMessage(false)" :disabled="cannotSend" title="Add to chat (not sent to AI)"
             class="shrink-0 h-8 px-2 flex items-center gap-1 rounded-xl border border-slate-300 dark:border-slate-700 text-xs text-slate-500 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors pointer-coarse:tap-target">
             <icon name="MessageSquarePlus" :size="15"></icon>
@@ -456,7 +466,7 @@
   </aside>
 
   <!-- ============ SETTINGS MODAL ============ -->
-  <settings-modal v-if="showSettings" :settings="settings" :initial-section="settingsSection" @close="showSettings = false" @update="saveSetting"></settings-modal>
+  <settings-modal v-if="showSettings" :settings="settings" :initial-section="settingsSection" @close="showSettings = false" @update="saveSetting" @remove-endpoint="removeEndpoint"></settings-modal>
 
   <!-- ============ PROFILE EDITOR MODAL ============ -->
   <div v-if="showProfileEditor" class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" @click.self="showProfileEditor = false">
@@ -808,9 +818,13 @@
               <label class="block font-medium mb-1">Default Provider</label>
               <select :value="settings.selectedProvider" @change="$emit('update', 'selectedProvider', $event.target.value)"
                 class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5 mb-2">
-                <option value="openai">OpenAI</option>
-                <option value="anthropic">Anthropic</option>
-                <option value="gemini">Gemini</option>
+                <option v-for="p in providers" :key="p.id" :value="p.id">{{ p.label }}</option>
+              </select>
+              <select v-if="settings.selectedProvider === 'local'" :value="settings.selectedEndpointId || ''"
+                @change="$emit('update', 'selectedEndpointId', $event.target.value || null)"
+                class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5 mb-2">
+                <option value="">Select endpoint…</option>
+                <option v-for="ep in settings.localEndpoints" :key="ep.id" :value="ep.id">{{ ep.name }}</option>
               </select>
               <label class="block font-medium mb-1">Default Model</label>
               <input type="text" :value="settings.selectedModel" @change="$emit('update', 'selectedModel', $event.target.value)"
@@ -828,7 +842,79 @@
                 placeholder="Anthropic API key" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5">
               <input type="password" :value="settings.geminiApiKey" @change="$emit('update', 'geminiApiKey', $event.target.value)"
                 placeholder="Gemini API key" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5">
+              <input type="password" :value="settings.openrouterApiKey" @change="$emit('update', 'openrouterApiKey', $event.target.value)"
+                placeholder="OpenRouter API key" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5">
             </div>
+
+            <!-- Local / LAN endpoints (OpenAI-compatible) -->
+            <div class="flex flex-col gap-2">
+              <label class="block font-medium">Local / LAN Endpoints</label>
+              <div v-for="ep in settings.localEndpoints" :key="ep.id" class="flex flex-col gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 p-2">
+                <div class="flex gap-2">
+                  <input type="text" :value="ep.name" @change="editEndpoint(ep, 'name', $event)" placeholder="Name"
+                    class="min-w-0 flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5">
+                  <button @click="$emit('remove-endpoint', ep.id)" title="Remove endpoint"
+                    class="shrink-0 w-8 h-8 flex items-center justify-center rounded-lg text-slate-400 hover:text-red-500 hover:bg-slate-100 dark:hover:bg-slate-800">
+                    <icon name="Trash2" :size="15"></icon>
+                  </button>
+                </div>
+                <input type="text" :value="ep.baseUrl" @change="editEndpoint(ep, 'baseUrl', $event)" placeholder="http://localhost:1234/v1"
+                  class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5">
+                <input type="password" :value="settings[endpointKeyName(ep.id)] || ''" @change="$emit('update', endpointKeyName(ep.id), $event.target.value)"
+                  placeholder="API key (optional)" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5">
+              </div>
+              <button @click="addEndpoint" class="self-start flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800">
+                <icon name="Plus" :size="13"></icon> Add endpoint
+              </button>
+              <p class="text-xs text-slate-400">OpenAI-compatible servers (LM Studio, Ollama, …). Base URL must be http(s), e.g. LM Studio <code>http://localhost:1234/v1</code>, Ollama <code>http://localhost:11434/v1</code>.</p>
+            </div>
+          </template>
+
+          <template v-if="section === 'agents'">
+            <div class="flex flex-col gap-2">
+              <div v-for="a in agents" :key="a.id" class="flex items-center gap-2 rounded-lg border border-slate-300 dark:border-slate-700 p-2">
+                <div class="min-w-0 flex-1">
+                  <div class="font-medium truncate">{{ a.name }}</div>
+                  <div class="text-xs text-slate-400 truncate">{{ providers.find(p => p.id === a.provider)?.label || a.provider }} · {{ a.model }}</div>
+                </div>
+                <button @click="editAgent(a)" title="Edit agent" class="shrink-0 w-8 h-8 flex items-center justify-center rounded-lg text-slate-400 hover:text-indigo-500 hover:bg-slate-100 dark:hover:bg-slate-800">
+                  <icon name="Pencil" :size="15"></icon>
+                </button>
+                <button @click="removeAgent(a)" title="Delete agent" class="shrink-0 w-8 h-8 flex items-center justify-center rounded-lg text-slate-400 hover:text-red-500 hover:bg-slate-100 dark:hover:bg-slate-800">
+                  <icon name="Trash2" :size="15"></icon>
+                </button>
+              </div>
+              <p v-if="!agents.length && !agentDraft" class="text-xs text-slate-400">No agents yet. "Default" uses the provider and model from Providers &amp; Models.</p>
+              <button v-if="!agentDraft" @click="newAgent" class="self-start flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800">
+                <icon name="Plus" :size="13"></icon> Add agent
+              </button>
+            </div>
+
+            <form v-if="agentDraft" @submit.prevent="submitAgent" class="flex flex-col gap-2 rounded-lg border border-slate-300 dark:border-slate-700 p-3">
+              <label class="block font-medium">{{ agentDraft.id ? 'Edit agent' : 'New agent' }}</label>
+              <input type="text" v-model="agentDraft.name" placeholder="Name"
+                class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5">
+              <select v-model="agentDraft.provider" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5">
+                <option v-for="p in providers" :key="p.id" :value="p.id">{{ p.label }}</option>
+              </select>
+              <select v-if="agentDraft.provider === 'local'" v-model="agentDraft.endpointId"
+                class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5">
+                <option value="">Select endpoint…</option>
+                <option v-for="ep in settings.localEndpoints" :key="ep.id" :value="ep.id">{{ ep.name }}</option>
+              </select>
+              <input type="text" v-model="agentDraft.model" placeholder="Model"
+                class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5">
+              <div>
+                <textarea v-model="agentDraft.params" rows="6" spellcheck="false" placeholder='{"temperature": 0.7}'
+                  class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5 font-mono text-xs"></textarea>
+                <p class="text-xs text-slate-400 mt-1">Raw JSON object merged into the request body (agent values win). <code>model</code>, <code>messages</code>, <code>stream</code>, <code>system</code>, <code>contents</code>, <code>systemInstruction</code> are ignored. Not applied to the utility model.</p>
+              </div>
+              <p v-if="agentError" class="text-xs text-red-500">{{ agentError }}</p>
+              <div class="flex gap-2">
+                <button type="submit" class="text-xs px-3 py-1.5 rounded-lg bg-indigo-600 text-white hover:bg-indigo-500">Save</button>
+                <button type="button" @click="agentDraft = null" class="text-xs px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800">Cancel</button>
+              </div>
+            </form>
           </template>
 
           <template v-if="section === 'memory'">
@@ -839,9 +925,13 @@
                 <select :value="settings.utilityProvider || ''" @change="$emit('update', 'utilityProvider', $event.target.value || null)"
                   class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5">
                   <option value="">Same as chat</option>
-                  <option value="openai">OpenAI</option>
-                  <option value="anthropic">Anthropic</option>
-                  <option value="gemini">Gemini</option>
+                  <option v-for="p in providers" :key="p.id" :value="p.id">{{ p.label }}</option>
+                </select>
+                <select v-if="settings.utilityProvider === 'local'" :value="settings.utilityEndpointId || ''"
+                  @change="$emit('update', 'utilityEndpointId', $event.target.value || null)"
+                  class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5 mt-2">
+                  <option value="">Select endpoint…</option>
+                  <option v-for="ep in settings.localEndpoints" :key="ep.id" :value="ep.id">{{ ep.name }}</option>
                 </select>
               </div>
               <div>
@@ -1034,9 +1124,9 @@
     </div>
     <div v-else class="rounded-2xl rounded-bl-sm px-4 py-2.5 text-sm bg-slate-200 dark:bg-slate-800 prose-message"
       :class="author ? 'w-full' : 'max-w-[90%] sm:max-w-[80%]'">
-      <div v-if="author" class="not-prose flex items-center gap-1.5 mb-1 text-[10px] text-slate-400">
-        <span class="rounded bg-slate-300/60 dark:bg-slate-700 px-1.5 py-0.5 font-medium">{{ msg.model || 'AI' }}</span>
-        <span>requested by {{ author.name }}</span>
+      <div v-if="badge" class="not-prose flex items-center gap-1.5 mb-1 text-[10px] text-slate-400">
+        <span class="rounded bg-slate-300/60 dark:bg-slate-700 px-1.5 py-0.5 font-medium">{{ badge }}</span>
+        <span v-if="author">requested by {{ author.name }}</span>
       </div>
       <div v-html="rendered"></div>
       <div v-if="msgMemories.length" class="flex flex-wrap gap-1 mt-2 pt-2 border-t border-slate-300/50 dark:border-slate-700/50 not-prose">
@@ -1485,36 +1575,118 @@ function toGeminiContent(m) {
   return { role: m.role === 'assistant' ? 'model' : 'user', parts };
 }
 
-async function* streamOpenAI(msgs, settings, meta) {
-  const res = await fetch('https://api.openai.com/v1/chat/completions', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${settings.openaiApiKey}` },
-    body: JSON.stringify({
-      model: settings.selectedModel,
-      messages: msgs.map(toOpenAIMessage),
-      stream: true,
-      max_completion_tokens: settings.maxOutputTokens || DEFAULT_MAX_OUTPUT_TOKENS
-    })
-  });
-  if (!res.ok) throw new Error(`OpenAI ${res.status}: ${await res.text()}`);
+/* ---- Provider registry ---- */
+// kind = wire protocol. `local` takes its base URL (and optional key) from a
+// settings.localEndpoints entry; its key lives in the settings row
+// `endpoint.<id>.apiKey` (matches SECRET_KEY_PATTERN: never exported, kept on import).
+const PROVIDERS = [
+  { id: 'openai', label: 'OpenAI', kind: 'openai', baseUrl: 'https://api.openai.com/v1', keySetting: 'openaiApiKey', keyRequired: true },
+  { id: 'anthropic', label: 'Anthropic', kind: 'anthropic', keySetting: 'anthropicApiKey', keyRequired: true },
+  { id: 'gemini', label: 'Gemini', kind: 'gemini', keySetting: 'geminiApiKey', keyRequired: true },
+  { id: 'openrouter', label: 'OpenRouter', kind: 'openai', baseUrl: 'https://openrouter.ai/api/v1', keySetting: 'openrouterApiKey', keyRequired: true },
+  { id: 'local', label: 'Local / LAN', kind: 'openai', keyRequired: false }
+];
+
+const endpointKeyName = id => `endpoint.${id}.apiKey`;
+
+// http(s) only; drops credentials/query/hash and trailing slashes. null = invalid.
+function normalizeBaseUrl(raw) {
+  let u;
+  try { u = new URL(String(raw).trim()); } catch { return null; }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+  return (u.origin + u.pathname).replace(/\/+$/, '');
+}
+
+function resolveTarget(settings, { provider, model, endpointId }) {
+  const p = PROVIDERS.find(x => x.id === provider);
+  if (!p) throw new Error(`Unknown provider: ${provider}`);
+  let baseUrl = p.baseUrl, apiKey;
+  if (p.id === 'local') {
+    const ep = (settings.localEndpoints || []).find(e => e.id === endpointId);
+    if (!ep) throw new Error('Local endpoint not selected or no longer exists');
+    baseUrl = normalizeBaseUrl(ep.baseUrl);
+    if (!baseUrl) throw new Error(`Local endpoint "${ep.name}" has an invalid base URL`);
+    apiKey = settings[endpointKeyName(ep.id)];
+  } else {
+    apiKey = settings[p.keySetting];
+  }
+  if (p.keyRequired && !apiKey) throw new Error(`${p.label} API key not set`);
+  return { provider: p.id, kind: p.kind, model, baseUrl, apiKey: apiKey || '', maxOutputTokens: settings.maxOutputTokens };
+}
+
+const defaultTarget = settings => resolveTarget(settings, {
+  provider: settings.selectedProvider, model: settings.selectedModel, endpointId: settings.selectedEndpointId
+});
+
+const LOCAL_NET_HINT = 'Cannot reach the local endpoint. LM Studio: turn on CORS. Ollama: set OLLAMA_ORIGINS (pages opened from file:// send "Origin: null"). '
+  + 'An https page cannot call an http endpoint (mixed content). Chrome Private Network Access rules may also block requests to localhost/LAN.';
+
+// Agent params merge. Agent values win; plain objects merge recursively, arrays and
+// scalars replace. Reserved top-level keys are owned by the app; prototype-pollution
+// keys are dropped at every depth (including inside arrays).
+const RESERVED_PARAM_KEYS = new Set(['model', 'messages', 'stream', 'system', 'contents', 'systemInstruction']);
+const UNSAFE_PARAM_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const isPlainObject = v => v !== null && typeof v === 'object' && Object.getPrototypeOf(v) === Object.prototype;
+const safeParamValue = v => Array.isArray(v) ? v.map(safeParamValue) : isPlainObject(v) ? mergeParams({}, v, false) : v;
+
+function mergeParams(body, params, top = true) {
+  for (const [k, v] of Object.entries(params)) {
+    if (UNSAFE_PARAM_KEYS.has(k) || (top && RESERVED_PARAM_KEYS.has(k))) continue;
+    body[k] = isPlainObject(v) && isPlainObject(body[k]) ? mergeParams(body[k], v, false) : safeParamValue(v);
+  }
+  return body;
+}
+
+// Parses an agent's raw JSON params string; must be a plain object (empty allowed).
+function parseAgentParams(raw) {
+  const text = (raw || '').trim();
+  if (!text) return {};
+  const parsed = JSON.parse(text);
+  if (!isPlainObject(parsed)) throw new Error('Params must be a JSON object');
+  return parsed;
+}
+
+async function* streamOpenAI(msgs, target, meta, extraBody) {
+  const headers = { 'Content-Type': 'application/json' };
+  if (target.apiKey) headers.Authorization = `Bearer ${target.apiKey}`;
+  const body = {
+    model: target.model,
+    messages: msgs.map(toOpenAIMessage),
+    stream: true,
+    max_completion_tokens: target.maxOutputTokens || DEFAULT_MAX_OUTPUT_TOKENS
+  };
+  if (extraBody) mergeParams(body, extraBody);
+  let res;
+  try {
+    res = await fetch(`${target.baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body)
+    });
+  } catch (err) {
+    if (target.provider === 'local' && err instanceof TypeError) throw new Error(LOCAL_NET_HINT, { cause: err });
+    throw err;
+  }
+  if (!res.ok) throw new Error(`${PROVIDERS.find(p => p.id === target.provider).label} ${res.status}: ${await res.text()}`);
   yield* parseSSE(res, 'openai', meta);
 }
 
 // systemBlocks: pre-shaped Anthropic content-block array (with cache_control
 // already applied where needed) or null/empty.
-async function* streamAnthropic(msgs, settings, systemBlocks, meta) {
+async function* streamAnthropic(msgs, target, systemBlocks, meta, extraBody) {
   const body = {
-    model: settings.selectedModel,
-    max_tokens: settings.maxOutputTokens || DEFAULT_MAX_OUTPUT_TOKENS,
+    model: target.model,
+    max_tokens: target.maxOutputTokens || DEFAULT_MAX_OUTPUT_TOKENS,
     stream: true,
     messages: msgs.map(toAnthropicMessage)
   };
   if (systemBlocks && systemBlocks.length) body.system = systemBlocks;
+  if (extraBody) mergeParams(body, extraBody);
   const res = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'x-api-key': settings.anthropicApiKey,
+      'x-api-key': target.apiKey,
       'anthropic-version': '2023-06-01',
       'anthropic-dangerous-direct-browser-access': 'true'
     },
@@ -1525,12 +1697,13 @@ async function* streamAnthropic(msgs, settings, systemBlocks, meta) {
 }
 
 // sysParts: pre-shaped Gemini systemInstruction.parts array or null/empty.
-async function* streamGemini(msgs, settings, sysParts, meta) {
-  const modelId = settings.selectedModel.startsWith('models/') ? settings.selectedModel : `models/${settings.selectedModel}`;
-  const url = `https://generativelanguage.googleapis.com/v1beta/${modelId}:streamGenerateContent?key=${settings.geminiApiKey}&alt=sse`;
+async function* streamGemini(msgs, target, sysParts, meta, extraBody) {
+  const modelId = target.model.startsWith('models/') ? target.model : `models/${target.model}`;
+  const url = `https://generativelanguage.googleapis.com/v1beta/${modelId}:streamGenerateContent?key=${target.apiKey}&alt=sse`;
   const contents = msgs.map(toGeminiContent);
-  const body = { contents, generationConfig: { maxOutputTokens: settings.maxOutputTokens || DEFAULT_MAX_OUTPUT_TOKENS } };
+  const body = { contents, generationConfig: { maxOutputTokens: target.maxOutputTokens || DEFAULT_MAX_OUTPUT_TOKENS } };
   if (sysParts && sysParts.length) body.systemInstruction = { parts: sysParts };
+  if (extraBody) mergeParams(body, extraBody);
   const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -1540,22 +1713,52 @@ async function* streamGemini(msgs, settings, sysParts, meta) {
   yield* parseSSE(res, 'gemini', meta);
 }
 
+function buildFlatSystemText(ctx) {
+  return [ctx.protocol, ctx.mainPrompt, ctx.personaPrompt, ctx.docsBlock, ctx.otherDigestsBlock,
+    ctx.profileMemoriesBlock, ctx.summaryBlock, ctx.sessionMemoriesBlock, ctx.recalledBlock, ctx.syncNote, ctx.calyxContext]
+    .filter(Boolean).join('\n\n');
+}
+
+function buildAnthropicSystemBlocks(ctx) {
+  const blocks = [];
+  if (ctx.protocol) blocks.push({ type: 'text', text: ctx.protocol });
+  if (ctx.mainPrompt) blocks.push({ type: 'text', text: ctx.mainPrompt });
+  if (ctx.personaPrompt) blocks.push({ type: 'text', text: ctx.personaPrompt });
+  if (ctx.docsBlock) blocks.push({ type: 'text', text: ctx.docsBlock, cache_control: { type: 'ephemeral' } });
+  const block5 = [ctx.otherDigestsBlock, ctx.profileMemoriesBlock].filter(Boolean).join('\n');
+  if (block5) blocks.push({ type: 'text', text: block5, cache_control: { type: 'ephemeral' } });
+  if (ctx.summaryBlock) blocks.push({ type: 'text', text: ctx.summaryBlock, cache_control: { type: 'ephemeral' } });
+  const volatile = [ctx.sessionMemoriesBlock, ctx.recalledBlock, ctx.syncNote, ctx.calyxContext].filter(Boolean).join('\n');
+  if (volatile) blocks.push({ type: 'text', text: volatile });
+  return blocks;
+}
+
+// Single dispatcher: shapes the system prompt per wire kind (exactly as before)
+// and streams from the matching adapter. `ctx` needs `historyMsgs` plus any of
+// the system-block fields consumed by the builders above. `extraBody` = agent
+// params, merged into the request body (main chat sends only).
+function streamChat(target, ctx, meta, extraBody) {
+  if (target.kind === 'anthropic') return streamAnthropic(ctx.historyMsgs, target, buildAnthropicSystemBlocks(ctx), meta, extraBody);
+  const sp = buildFlatSystemText(ctx);
+  if (target.kind === 'gemini') return streamGemini(ctx.historyMsgs, target, sp ? [{ text: sp }] : null, meta, extraBody);
+  return streamOpenAI(sp ? [{ role: 'system', content: sp }, ...ctx.historyMsgs] : ctx.historyMsgs, target, meta, extraBody);
+}
+
 // Runs a single non-streaming-style completion (collected from the stream)
-// against the configured utility provider/model, for segment summaries and
-// session digests. No system prompt — the instruction is embedded in the user turn.
+// against the configured utility provider/model (falling back to the main
+// ones), for segment summaries and session digests. No system prompt — the
+// instruction is embedded in the user turn.
 async function callUtilityModel(prompt, settings) {
-  const utilitySettings = {
-    ...settings,
-    selectedProvider: settings.utilityProvider || settings.selectedProvider,
-    selectedModel: settings.utilityModel || settings.selectedModel,
+  const target = {
+    ...resolveTarget(settings, {
+      provider: settings.utilityProvider || settings.selectedProvider,
+      model: settings.utilityModel || settings.selectedModel,
+      endpointId: settings.utilityProvider ? settings.utilityEndpointId : settings.selectedEndpointId
+    }),
     maxOutputTokens: 1024
   };
   const meta = { stopReason: null, complete: false };
-  const msgs = [{ role: 'user', content: prompt }];
-  let gen;
-  if (utilitySettings.selectedProvider === 'anthropic') gen = streamAnthropic(msgs, utilitySettings, null, meta);
-  else if (utilitySettings.selectedProvider === 'gemini') gen = streamGemini(msgs, utilitySettings, null, meta);
-  else gen = streamOpenAI(msgs, utilitySettings, meta);
+  const gen = streamChat(target, { historyMsgs: [{ role: 'user', content: prompt }] }, meta);
   let out = '';
   for await (const chunk of gen) out += chunk;
   return out.trim();
@@ -1738,6 +1941,25 @@ db.version(5).stores({
   syncState: 'shareId',
   outbox: 'id, shareId, createdAt',
   tombstones: 'id, shareId, hlc'
+});
+db.version(6).stores({
+  chats: 'id, updatedAt, isPinned, profileId',
+  messages: 'id, chatId, createdAt',
+  settings: 'key',
+  files: 'id, chatId, hash',
+  profiles: 'id, updatedAt, shareId',
+  memories: 'id, chatId, createdAt, category, pinned',
+  segments: 'id, chatId, toAt',
+  digests: 'id, chatId',
+  vault: 'key',
+  images: 'id, chatId, messageId',
+  identity: 'key',
+  shares: 'id, profileId',
+  syncState: 'shareId',
+  outbox: 'id, shareId, createdAt',
+  tombstones: 'id, shareId, hlc',
+  agents: 'id, updatedAt',
+  chatAgents: 'id, updatedAt'
 });
 
 /* ---------------------------------------------------------------------- */
@@ -3606,7 +3828,7 @@ async function hasUnsealedRecords() {
 
 const BACKUP_FORMAT = 'calyx-backup';
 const BACKUP_VERSION = 5;
-const DB_SCHEMA_VERSION = 5;
+const DB_SCHEMA_VERSION = 6;
 const IMPORT_BATCH_SIZE = 500;
 
 const DEFAULT_SETTINGS = {
@@ -3617,6 +3839,11 @@ const DEFAULT_SETTINGS = {
   openaiApiKey: '',
   anthropicApiKey: '',
   geminiApiKey: '',
+  openrouterApiKey: '',
+  localEndpoints: [],
+  selectedEndpointId: null,
+  utilityEndpointId: null,
+  lastAgentId: null,
   pdfPageLimit: 20,
   pdfSizeLimitMB: 10,
   docTokenWarn: 100000,
@@ -4102,13 +4329,14 @@ const IconComponent = {
 /* ---------------------------------------------------------------------- */
 const SettingsModal = {
   props: { settings: { type: Object, required: true }, initialSection: { type: String, default: 'general' } },
-  emits: ['close', 'update'],
+  emits: ['close', 'update', 'remove-endpoint'],
   template: document.getElementById('settings-modal-template').innerHTML,
   setup(props, { emit }) {
     const memoryCategories = MEMORY_CATEGORIES;
     const sections = [
       { id: 'general', label: 'General' },
       { id: 'providers', label: 'Providers & Models' },
+      { id: 'agents', label: 'Agents' },
       { id: 'memory', label: 'Memory & Context' },
       { id: 'documents', label: 'Documents & Output' },
       { id: 'security', label: 'Security' },
@@ -4116,12 +4344,49 @@ const SettingsModal = {
     ];
     const section = ref(props.initialSection);
     const security = inject('security');
+    const { agents, saveAgent, deleteAgent } = inject('agents');
+    const agentDraft = ref(null);
+    const agentError = ref('');
+    function newAgent() {
+      agentDraft.value = { name: '', provider: PROVIDERS[0].id, endpointId: '', model: '', params: '' };
+      agentError.value = '';
+    }
+    function editAgent(a) {
+      agentDraft.value = { ...a, endpointId: a.endpointId || '', params: a.params || '' };
+      agentError.value = '';
+    }
+    async function submitAgent() {
+      try { await saveAgent(agentDraft.value); agentDraft.value = null; agentError.value = ''; }
+      catch (err) { agentError.value = err.message; }
+    }
+    async function removeAgent(a) {
+      if (!confirm(`Delete agent "${a.name}"? Chats using it fall back to Default.`)) return;
+      await deleteAgent(a.id);
+      if (agentDraft.value?.id === a.id) agentDraft.value = null;
+    }
     function toggleCornerstone(cat) {
       const cur = props.settings.cornerstoneCategories || [];
       const next = cur.includes(cat) ? cur.filter(c => c !== cat) : [...cur, cat];
       emit('update', 'cornerstoneCategories', next);
     }
-    return { memoryCategories, sections, section, toggleCornerstone, ...security };
+    function addEndpoint() {
+      emit('update', 'localEndpoints', [...props.settings.localEndpoints,
+        { id: crypto.randomUUID(), name: 'Local', baseUrl: 'http://localhost:1234/v1' }]);
+    }
+    // Name must be non-empty; base URL must be http(s) (stored normalized). Invalid input reverts.
+    function editEndpoint(ep, field, event) {
+      const raw = event.target.value.trim();
+      const value = field === 'baseUrl' ? normalizeBaseUrl(raw) : raw;
+      if (!value) {
+        event.target.value = ep[field];
+        showToast(field === 'baseUrl' ? 'Base URL must be a valid http(s) URL' : 'Name is required', 'error');
+        return;
+      }
+      event.target.value = value;
+      emit('update', 'localEndpoints', props.settings.localEndpoints.map(e => e.id === ep.id ? { ...e, [field]: value } : e));
+    }
+    return { memoryCategories, sections, section, toggleCornerstone, providers: PROVIDERS, endpointKeyName, addEndpoint, editEndpoint,
+      agents, agentDraft, agentError, newAgent, editAgent, submitAgent, removeAgent, ...security };
   }
 };
 
@@ -4171,6 +4436,8 @@ const MessageBubble = {
     const otherAuthor = computed(() => props.msg.role === 'user' && !!props.author && !props.author.own);
     // Members may only edit their own records: acting on a proposal rewrites the assistant message.
     const canActOnProposal = computed(() => !props.author || props.author.own || !props.readonly);
+    // `agentName · model`; older messages (no agentName) show the model only.
+    const badge = computed(() => [props.msg.agentName, props.msg.model || (props.author ? 'AI' : '')].filter(Boolean).join(' · '));
     const rendered = computed(() => {
       if (props.msg.role !== 'assistant') return '';
       return renderMarkdown(props.msg.content);
@@ -4194,7 +4461,7 @@ const MessageBubble = {
         imageUrls.value = urls;
       });
     }
-    return { rendered, msgMemories, titleDraft, sessionStillExists, imageUrls, otherAuthor, canActOnProposal };
+    return { rendered, badge, msgMemories, titleDraft, sessionStillExists, imageUrls, otherAuthor, canActOnProposal };
   },
   mounted() { this.highlightCode(); },
   updated() { this.highlightCode(); },
@@ -4230,7 +4497,7 @@ const toasts = ref([]);
 function showToast(message, type = 'info') {
   const id = Date.now() + Math.random();
   toasts.value.push({ id, message, type });
-  setTimeout(() => { toasts.value = toasts.value.filter(t => t.id !== id); }, 3500);
+  setTimeout(() => { toasts.value = toasts.value.filter(t => t.id !== id); }, message.length > 150 ? 15000 : 3500);
 }
 
 /* ---------------------------------------------------------------------- */
@@ -4350,8 +4617,67 @@ const app = createApp({
     const currentIsMember = computed(() => currentShare.value?.role === 'member');
     const assignableProfiles = computed(() => profiles.value.filter(p => !isMemberProfile(p.id)));
     const profileReadonly = computed(() => !!editingProfile.value && isMemberProfile(editingProfile.value.id));
-    const hasApiKey = computed(() => !!(settings.selectedProvider === 'anthropic' ? settings.anthropicApiKey
-      : settings.selectedProvider === 'gemini' ? settings.geminiApiKey : settings.openaiApiKey));
+    /* ---- Agents: per-chat choice is device-local (chatAgents, not synced) ---- */
+    const agents = ref([]);
+    const chatAgentRow = ref(null);
+    async function refreshAgents() { agents.value = await dbToArray('agents'); }
+
+    // Row + agent exists -> agent. Row with a missing agent, or a shared chat without a row ->
+    // Default as a stand-in (fallback, with reason). Otherwise plain Default.
+    const agentResolution = computed(() => {
+      const row = chatAgentRow.value;
+      if (row?.agentId) {
+        const agent = agents.value.find(a => a.id === row.agentId);
+        return agent ? { agent } : { fallback: 'Agent deleted; using Default' };
+      }
+      if (!row && isSharedChat.value) return { fallback: 'No agent selected on this device for a shared chat; using Default' };
+      return {};
+    });
+
+    async function setChatAgent(agentId) {
+      if (!currentChatId.value) return;
+      const row = { id: currentChatId.value, agentId: agentId || null, updatedAt: Date.now() };
+      await dbPut('chatAgents', row);
+      chatAgentRow.value = row;
+      await saveSetting('lastAgentId', row.agentId);
+    }
+
+    async function saveAgent(d) {
+      const name = d.name.trim(), model = d.model.trim(), params = (d.params || '').trim();
+      const p = PROVIDERS.find(x => x.id === d.provider);
+      if (!name) throw new Error('Name is required');
+      if (!p) throw new Error('Select a provider');
+      if (p.id === 'local' && !settings.localEndpoints.some(e => e.id === d.endpointId)) throw new Error('Select a local endpoint');
+      if (!model) throw new Error('Model is required');
+      try { parseAgentParams(params); } catch (err) { throw new Error(`Params: ${err.message}`); }
+      const now = Date.now();
+      await dbPut('agents', {
+        id: d.id || crypto.randomUUID(), name, provider: p.id,
+        ...(p.id === 'local' ? { endpointId: d.endpointId } : {}),
+        model, params, createdAt: d.createdAt || now, updatedAt: now
+      });
+      await refreshAgents();
+    }
+
+    async function deleteAgent(id) {
+      await dbDelete('agents', id);
+      await refreshAgents();
+      if (settings.lastAgentId === id) await saveSetting('lastAgentId', null);
+    }
+    provide('agents', { agents, saveAgent, deleteAgent });
+
+    // Target + agent params + name snapshot for the next main-chat send.
+    function resolveSend() {
+      const a = agentResolution.value.agent;
+      if (!a) return { target: defaultTarget(settings), params: null, agentName: 'Default' };
+      return {
+        target: resolveTarget(settings, { provider: a.provider, model: a.model, endpointId: a.endpointId }),
+        params: parseAgentParams(a.params), agentName: a.name
+      };
+    }
+    const hasApiKey = computed(() => {
+      try { resolveSend(); return true; } catch { return false; }
+    });
     const cannotSend = computed(() => !currentChat.value || streaming.value
       || (!inputText.value.trim() && !attachments.value.length && !pendingDocIds.value.length));
     watch(() => currentChat.value?.profileId, id => setCurrentOpenProfile(id), { immediate: true });
@@ -4617,6 +4943,16 @@ const app = createApp({
       if (key === 'autoLockMinutes') resetIdleTimer();
     }
 
+    // Deletes the endpoint, its key row, and any selection pointing at it.
+    async function removeEndpoint(id) {
+      await saveSetting('localEndpoints', settings.localEndpoints.filter(e => e.id !== id));
+      const keyName = endpointKeyName(id);
+      await dbDelete('settings', keyName);
+      delete settings[keyName];
+      if (settings.selectedEndpointId === id) await saveSetting('selectedEndpointId', null);
+      if (settings.utilityEndpointId === id) await saveSetting('utilityEndpointId', null);
+    }
+
     function toggleTheme() {
       saveSetting('theme', settings.theme === 'dark' ? 'light' : 'dark');
     }
@@ -4673,8 +5009,15 @@ const app = createApp({
         isPinned: false,
         profileId
       });
+      await seedChatAgent(id);
       await refreshChats();
       await selectChat(id);
+    }
+
+    // New chats start on the last-used agent (if it still exists). No row = Default.
+    async function seedChatAgent(chatId) {
+      const agentId = settings.lastAgentId;
+      if (agentId && agents.value.some(a => a.id === agentId)) await dbAdd('chatAgents', { id: chatId, agentId, updatedAt: Date.now() });
     }
 
     /* ---- Session branching (model-proposed new session) ---- */
@@ -4719,6 +5062,7 @@ const app = createApp({
           await db.messages.put(updatedMsgRecord);
         });
         for (const op of [chatOp, decisionOp, goalOp, msgOp]) await appendOutboxOp(op);
+        await seedChatAgent(newChatId);
         updateMessageProposal(msg.id, { title: finalTitle, status: 'created', chatId: newChatId });
         await refreshChats();
         if (currentChatId.value === msg.chatId) await refreshChatMemories();
@@ -4746,6 +5090,7 @@ const app = createApp({
       showSegmentsViewer.value = false;
       memoryTab.value = 'session';
       chatFiles.value = id ? await dbWhereEquals('files', 'chatId', id, 'createdAt') : [];
+      chatAgentRow.value = id ? (await dbGet('chatAgents', id)) || null : null;
       await loadMessages(id);
       await refreshChatMemories();
       await refreshSegments();
@@ -4793,13 +5138,14 @@ const app = createApp({
         tombstones.push({ id: `chats:${chatId}`, table: 'chats', recordId: chatId, hlc, shareId });
         ops.push({ id: crypto.randomUUID(), shareId, table: 'chats', op: 'delete', recordId: chatId, data: null, hlc, createdAt: Date.now() });
       }
-      await db.transaction('rw', db.chats, db.messages, db.files, db.memories, db.segments, db.digests, db.images, async () => {
+      await db.transaction('rw', db.chats, db.messages, db.files, db.memories, db.segments, db.digests, db.images, db.chatAgents, async () => {
         await db.messages.where('chatId').equals(chatId).delete();
         await db.files.where('chatId').equals(chatId).delete();
         await db.memories.where('chatId').equals(chatId).delete();
         await db.segments.where('chatId').equals(chatId).delete();
         await db.digests.where('chatId').equals(chatId).delete();
         await db.images.where('chatId').equals(chatId).delete();
+        await db.chatAgents.delete(chatId);
         await db.chats.delete(chatId);
       });
       invalidateChatProfileCache(chatId);
@@ -5140,26 +5486,6 @@ const app = createApp({
       };
     }
 
-    function buildFlatSystemText(ctx) {
-      return [ctx.protocol, ctx.mainPrompt, ctx.personaPrompt, ctx.docsBlock, ctx.otherDigestsBlock,
-        ctx.profileMemoriesBlock, ctx.summaryBlock, ctx.sessionMemoriesBlock, ctx.recalledBlock, ctx.syncNote, ctx.calyxContext]
-        .filter(Boolean).join('\n\n');
-    }
-
-    function buildAnthropicSystemBlocks(ctx) {
-      const blocks = [];
-      if (ctx.protocol) blocks.push({ type: 'text', text: ctx.protocol });
-      if (ctx.mainPrompt) blocks.push({ type: 'text', text: ctx.mainPrompt });
-      if (ctx.personaPrompt) blocks.push({ type: 'text', text: ctx.personaPrompt });
-      if (ctx.docsBlock) blocks.push({ type: 'text', text: ctx.docsBlock, cache_control: { type: 'ephemeral' } });
-      const block5 = [ctx.otherDigestsBlock, ctx.profileMemoriesBlock].filter(Boolean).join('\n');
-      if (block5) blocks.push({ type: 'text', text: block5, cache_control: { type: 'ephemeral' } });
-      if (ctx.summaryBlock) blocks.push({ type: 'text', text: ctx.summaryBlock, cache_control: { type: 'ephemeral' } });
-      const volatile = [ctx.sessionMemoriesBlock, ctx.recalledBlock, ctx.syncNote, ctx.calyxContext].filter(Boolean).join('\n');
-      if (volatile) blocks.push({ type: 'text', text: volatile });
-      return blocks;
-    }
-
     const IMAGE_TOKEN_ESTIMATE = 1600;
 
     function estimateContextTokens(ctx) {
@@ -5313,25 +5639,11 @@ const app = createApp({
       const TRUNCATED_REASONS = ['max_tokens', 'length', 'MAX_TOKENS'];
 
       try {
+        const { target, params, agentName } = resolveSend();
         const ctx = await buildContextForChat(currentChat.value, messages.value, content);
         if (ctx.overCapWarned) showToast('Profile memories exceed the context budget; consider pinning key memories', 'error');
 
-        let gen;
-        if (settings.selectedProvider === 'anthropic') {
-          if (!settings.anthropicApiKey) throw new Error('Anthropic API key not set');
-          gen = streamAnthropic(ctx.historyMsgs, settings, buildAnthropicSystemBlocks(ctx), meta);
-        } else if (settings.selectedProvider === 'gemini') {
-          if (!settings.geminiApiKey) throw new Error('Gemini API key not set');
-          const sp = buildFlatSystemText(ctx);
-          gen = streamGemini(ctx.historyMsgs, settings, sp ? [{ text: sp }] : null, meta);
-        } else {
-          if (!settings.openaiApiKey) throw new Error('OpenAI API key not set');
-          const sp = buildFlatSystemText(ctx);
-          const oaiMsgs = sp ? [{ role: 'system', content: sp }, ...ctx.historyMsgs] : ctx.historyMsgs;
-          gen = streamOpenAI(oaiMsgs, settings, meta);
-        }
-
-        for await (const chunk of gen) {
+        for await (const chunk of streamChat(target, ctx, meta, params)) {
           streamingContent.value += chunk;
           await nextTick(); scrollToBottom();
         }
@@ -5364,7 +5676,8 @@ const app = createApp({
           content: cleaned,
           createdAt: asstNow,
           updatedAt: asstNow,
-          model: settings.selectedModel,
+          model: target.model,
+          agentName,
           attachments: [],
           memoryIds,
           sessionProposal: proposal
@@ -5430,6 +5743,7 @@ const app = createApp({
       Object.assign(settings, loaded);
       applyTheme();
       await refreshProfiles();
+      await refreshAgents();
       await refreshChats();
       currentChatId.value = null;
       messages.value = [];
@@ -5478,6 +5792,7 @@ const app = createApp({
       Object.assign(settings, loaded);
       applyTheme();
       await refreshProfiles();
+      await refreshAgents();
       await refreshChats();
       identity.value = await getIdentity();
       if (identity.value) { identityForm.memberName = identity.value.memberName; identityForm.deviceName = identity.value.deviceName; }
@@ -5730,6 +6045,7 @@ const app = createApp({
       settings, showSettings, settingsSection, sidebarOpen, searchQuery, toasts, memoryCategories,
       chats, chatIds, profiles, currentChatId, currentChat, messages, toggleGroup,
       isSharedChat, currentIsMember, assignableProfiles, profileReadonly, hasApiKey, cannotSend,
+      agents, agentResolution, chatAgentRow, setChatAgent,
       waitingForAi, lateDividers, canEditChat, isMemberProfile, authorOf,
       groupedChats, currentSessionInfo,
       chatMemories, chatMemoriesDesc, currentSegments, showSegmentsViewer, compacting,
@@ -5745,7 +6061,7 @@ const app = createApp({
       approvePending, rejectPending, removeMemberConfirm, leaveConfirm, stopConfirm,
       openJoin, closeJoin, submitJoin, cancelJoin,
       showImportModal, importMode, importFileInput,
-      saveSetting, toggleTheme,
+      saveSetting, removeEndpoint, toggleTheme,
       createChat, selectChat, renameChat, togglePin, deleteChat,
       createBranchSession, dismissSessionProposal,
       startEditTitle, commitTitle, exportData,

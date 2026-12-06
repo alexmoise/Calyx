@@ -1,18 +1,70 @@
 # Calyx
 
-A zero-backend, state-of-the-art AI workspace packaged entirely within a single, portable `index.html` file. Calyx delivers the visual fidelity, performance, and feature depth of enterprise chat applications while running strictly client-side in modern web browsers across Windows, macOS, and Linux.
+A zero-backend AI workspace packaged in a single, portable `index.html` file. It runs entirely in your browser on Windows, macOS, and Linux — no server, no build step, no account.
+
+Calyx is built around three ideas:
+
+| | Pillar | What it means |
+|---|---|---|
+| 🤝 | **Collaborative** | Share an entire **profile** — its chats, memories, files, and images — with other people or your own devices. End-to-end encrypted, through an optional self-hosted mailbox. |
+| 🧠 | **Self-managing context** | The assistant creates **memories** and **digests** as you talk, and Calyx assembles them into context automatically. Long relationships stay coherent across weeks, months, or years without manual note-taking. |
+| 🔌 | **Flexible & private** | Use OpenAI, Anthropic, Gemini, OpenRouter, or a **local model on your machine or LAN** (LM Studio, Ollama, any OpenAI-compatible server). With local inference, nothing leaves your network. |
 
 ---
 
-## Use Cases: What You Can Build With Calyx
+## 1. How Calyx Is Different
 
-At its core, Calyx organizes work around three ideas — **Profiles** (a person, account, or project you engage with across many conversations), **Sessions** (each individual chat), and **Memory** (facts the assistant notices and keeps). Together they turn any body of work that spans multiple conversations over time — weeks, months, or years — into a system that remembers.
+Current AI chat software forces a compromise between two extremes:
+
+* **Fragile single-file scripts:** Portable, but bare-bones. They rely on transient memory or `localStorage` and offer minimal interface polish.
+* **Heavy multi-tier web platforms:** Polished, but laden with npm dependencies, containerized backends, external databases, telemetry, and middleman servers between you and the model.
+
+Calyx sits between them: **a desktop-grade interface delivered as one self-contained file.**
+
+| | Typical chat UI | Calyx |
+|---|---|---|
+| **Install** | Backend, database, containers | Double-click `index.html` |
+| **Your data** | On the vendor's or host's servers | Encrypted in your browser (IndexedDB) |
+| **Long-term context** | Manual copy/paste or one flat "memory" list | Per-profile memories, session digests, rolling compaction — automatic |
+| **Models** | One vendor, or a fixed list | Any of 5 provider types; per-agent model and raw JSON parameters |
+| **Collaboration** | Shared accounts or screenshots | Share a whole profile, end-to-end encrypted; collaborators can either just contribute to chat context, or send to AI the latest contributions |
+| **Offline / private** | Rarely | Local/LAN models; your own keys; no telemetry |
+
+### Key Pillars
+
+* **Absolute portability:** One file. Open it via `file://`, a local path, or static hosting. No Node runtime, compilation, or web server.
+* **Data sovereignty:** Direct client-to-provider communication with Bring-Your-Own-Key (BYOK). No Calyx server sits in between; the only optional server is the mailbox you host yourself for shared profiles.
+* **Encrypted at rest:** All chat content, memories, files, and settings are AES-GCM-256 encrypted in IndexedDB, with an optional password.
+* **Scalable client-side persistence:** IndexedDB (via Dexie.js) supports large conversation histories and relational metadata.
+* **Platform parity:** Identical behavior on Windows, macOS, and Linux.
+
+> **Privacy depends on the provider you pick.** OpenAI, Anthropic, and Gemini receive your prompts directly. **OpenRouter** forwards them to the upstream model provider you choose. A **Local / LAN** endpoint keeps data on your network — but plain `http://` endpoints on a LAN are unencrypted in transit, so use `https://` or a trusted network.
+
+---
+
+## 2. Core Concepts
+
+| Concept | Description |
+|---|---|
+| **Profile** | A named container for a person, account, or project you engage with across many conversations. Carries an optional persona prompt. |
+| **Session** | One chat inside a profile. Chats can also be standalone (no profile). |
+| **Memory** | A durable fact the assistant notices during a chat (decision, goal, preference, event…), stored with the date it was learned. |
+| **Digest** | A short, incrementally-updated summary of a session, used when other sessions in the profile need context. |
+| **Compaction** | Older turns are folded into frozen summaries (segments) so long chats stay within the context budget. Original messages are never deleted. |
+| **Agent** | A saved combination of **provider + model (+ local endpoint) + raw JSON parameters**. Switch agents mid-conversation. |
+| **Shared profile** | A profile synced between devices or people via a self-hosted mailbox. |
 
 **How it works, in three steps:**
 
-1. **Create a Profile** for each person, account, or project you work with, and give it a short persona instruction — e.g. *"You are a supportive career coach"* or *"You are a pragmatic business advisor."* This instruction shapes the assistant's behavior in every session grouped under that profile.
-2. **Just talk.** As the conversation unfolds, the assistant quietly notices and saves durable facts — decisions, goals, preferences, events — without you taking manual notes.
-3. **Pick up where you left off.** In the next session, Calyx automatically feeds the assistant a summary of past sessions plus the facts that matter most, so it has full context from the very first message — even months later.
+1. **Create a Profile** for each person, account, or project and give it a short persona instruction — e.g. *"You are a supportive career coach."* It shapes the assistant in every session under that profile.
+2. **Just talk.** The assistant quietly saves durable facts as the conversation unfolds.
+3. **Pick up where you left off.** In the next session, Calyx feeds the assistant a summary of past sessions plus the facts that matter most — even months later.
+
+Because every fact is paired with the date it was learned, the assistant can tell what's still true from what has since changed — reasoning about evolution rather than contradiction.
+
+---
+
+## 3. Use Cases
 
 | Use Case | Profile = | Session = | What Gets Remembered |
 |---|---|---|---|
@@ -22,227 +74,112 @@ At its core, Calyx organizes work around three ideas — **Profiles** (a person,
 | **Tutoring & Learning** | A student | Each lesson | Skill level, recurring mistakes, learning goals |
 | **Legal & Clinical Case Notes** | A case or patient | Each consultation or visit | Events, decisions, status changes |
 
-Because every fact is paired with the date it was learned, the assistant can tell what's still true today from what has since changed — reasoning about evolution over time rather than contradiction.
+**Scenarios that combine the pillars:**
 
-All of this runs entirely in your browser with your own API key (see below) — a meaningful advantage for sensitive use cases like therapy, legal, and medical work, where conversation data should never pass through a third-party server.
-
----
-
-## 1. What Calyx Is & The Gap It Fills
-
-Current AI chat software forces a compromise between two extremes:
-
-* **Fragile single-file scripts:** Lightweight and portable, but bare-bones. They rely on transient memory or `localStorage`, lack streaming control, break when handling attachments, and offer minimal interface polish.
-* **Heavy multi-tier web platforms:** Polished and capable, but laden with npm dependencies, containerized backends, external database setups, telemetry, and hosting overhead. They introduce middleman servers between your machine and provider APIs.
-
-Calyx eliminates this trade-off by occupying the empty space between them: **an uncompromised, zero-build desktop-grade interface delivered as a single self-contained artifact.**
-
-### Key Architectural Pillars
-
-* **Absolute Portability:** A single file. Double-click to open in any browser (`file://`), run from a local path, or host via static storage. No Node runtime, no compilation step, and no web server required.
-* **Complete Data Sovereignty:** Direct client-to-API communication using Bring-Your-Own-Key (BYOK). Prompts, attachments, and keys never touch a proxy or third-party server.
-* **Scalable Client-Side Persistence:** Replaces fragile storage limits with IndexedDB, enabling large-scale conversation history and relational chat metadata directly in the browser sandbox.
-* **Universal Platform Parity:** Works identically across Windows, macOS, and Linux with zero OS-specific dependencies.
+* **Sensitive work, fully private.** Point an agent at a local model (LM Studio or Ollama) and keep therapy, legal, or medical conversations on your own hardware. Add a password and encrypted backups for protection at rest.
+* **A team working one case.** Share a client or case profile with colleagues. Everyone sees the same chats, memories, and files; the AI sees who said what.
+* **Right model for the job.** Save one agent for fast drafting, another for deep reasoning with custom parameters, and a third on a local model — then switch between them in the same conversation.
 
 ---
 
-## 2. Quick Start
+## 4. Quick Start
 
 1. **Download** — Save [`index.html`](index.html) to your machine (clone the repo or download the raw file).
 2. **Open** — Double-click `index.html`, or open it in any modern browser (Chrome, Edge, Firefox, Safari).
-3. **Add API key(s)** — Click **Settings**, paste your API key for OpenAI, Anthropic, and/or Gemini.
-4. **Set default model** — In the same Settings panel, enter the model name to use by default.
-5. **(Optional) Set a system prompt** — Add a global system prompt to steer the assistant's behavior across chats.
-6. **Start chatting** — Close Settings, type a message, and press `Enter`.
+3. **Add a provider** — Click **Settings → Providers & Models**:
+   * **Cloud:** paste an API key for OpenAI, Anthropic, Gemini, and/or OpenRouter.
+   * **Local / LAN:** add an endpoint (base URL, optional key) for LM Studio, Ollama, or any OpenAI-compatible server on localhost or your LAN. The server must allow browser requests (LM Studio: enable CORS; Ollama: set `OLLAMA_ORIGINS`).
+4. **Set the default provider & model** — Pick the default provider (and endpoint, for Local) and enter the model name.
+5. **(Optional) Create agents** — In **Settings → Agents**, save named combinations of provider, model, and raw JSON parameters (e.g. `{"temperature": 0.7}`). Pick one next to the send button.
+6. **(Optional) Set a system prompt** — A global prompt steers the assistant across chats; profiles add their own persona on top.
+7. **Start chatting** — Close Settings, type a message, and press `Enter`.
 
-Your keys, prompts, and chat history stay in the browser's local IndexedDB — nothing is sent anywhere except directly to the provider you configured.
-
----
-
-## 3. Iterative Roadmap
-
-The roadmap is organized into progressive milestones. Phases 1, 2, and 3a are complete and together deliver a robust daily driver with persistent memory; subsequent phases introduce nonlinear conversation control, specialized agents, and agentic protocols.
-
-```
-Phase 1 (Core MVP — done) ──> Phase 2 (Power UX) ──> Phase 3a (Profiles & Memory — done) ──> Phase 3b (Branching & Agents) ──> Phase 4 (Agentic/MCP)
-
-```
+On first launch you can set a password (recommended) or continue without one; either can be changed later in Settings → Security. Keys, prompts, and history stay in your browser's IndexedDB — requests go only to the provider or endpoint you configured.
 
 ---
 
-### Phase 1: Foundation & The Polished MVP — ✅ Complete
+## 5. Available Now
 
-*Goal: A bulletproof, elegant daily driver with native streaming, key management, and robust state storage.*
+### Providers & Agents
+* **Providers:** OpenAI, Anthropic, Gemini (native browser streaming), **OpenRouter**, and **Local / LAN endpoints** — multiple named endpoints with optional keys, via the OpenAI-compatible Chat Completions adapter. See the provider registry in [`docs/architecture.md`](docs/architecture.md) §3.
+* **Agents:** Save a name, provider, model (and local endpoint), and a **raw JSON parameters object** (e.g. `temperature`, `top_p`, `effort`). Parameters are deep-merged into the request body, so agents keep working as providers add or retire parameters. See [`docs/architecture.md`](docs/architecture.md) §3.1.
+* **Agent-driven chats:** New chats start on the last-used agent. Switch agents mid-conversation; the new agent inherits the full history, and each reply shows an `agent · model` badge.
+* **Utility model:** Choose a separate provider/model for summaries and digests.
+* **Streaming:** Real-time Server-Sent Events with a live assistant bubble and thinking indicator.
+* **Prompt caching:** Chat documents and stable context blocks are ordered for provider-side caching (explicit `cache_control` for Anthropic; automatic prefix caching for OpenAI and Gemini).
 
-* **Single-File Architecture Setup:**
-  * Declarative reactive UI powered by Vue 3 (global CDN build).
-  * Responsive design system built with Tailwind CSS (CDN runtime).
-  * Crisp vector iconography via Lucide icons.
+### Profiles & Automatic Context
+* **Profiles & sessions** with a persona prompt layered after the global prompt.
+* **Inline memory capture:** The model appends memory tags to its replies; Calyx parses, saves, and hides them, showing a dismissible chip under the message.
+* **Membership-derived profile memory:** A profile's context is the live union of memories from every chat currently in it. Assign or un-assign a chat and context changes immediately.
+* **Chronological grounding:** Memories are never auto-edited or superseded; differences over time are left to the model to interpret as evolution.
+* **Deterministic memory selection:** Pinned and "cornerstone" categories (trait, value, goal, agreement by default) are always included; the rest fill by recency up to a budget; overflow is recoverable through a zero-dependency BM25 keyword pass.
+* **Session digests:** Short, incrementally-updated summaries used when referencing other sessions in a profile.
+* **Segmented rolling compaction:** Older turns beyond a raw-turn window become frozen segments, automatically at a configurable % of the context budget or on demand via "Compact now".
+* **Memory review panel:** View, pin, edit, delete, and manually add memories; inspect the live profile pool.
+* **Model-proposed session branching:** When a topic drifts, the model can propose a new session in the same profile; nothing is created without your confirmation.
 
-* **Local Storage Engine:**
-  * IndexedDB persistence powered by Dexie.js for asynchronous, non-blocking storage.
-  * Schemas for `chats`, `messages`, and `settings`.
+### Collaboration
+* **Shared profiles:** Share one profile (chats, messages, memories, files, images) between devices or people through an optional self-hosted PHP mailbox ([`sync-server/`](sync-server/README.md)). Works from `file://` and `https://`. Requires password mode. Design: [`docs/sharing.md`](docs/sharing.md).
+* **End-to-end encrypted and signed** client-side; the server never sees plaintext, names, or titles.
+* **Owner-managed membership:** invite with mandatory safety-code confirmation, member removal with key rotation, owner recovery from a backup. Members may only add content.
+* **Multi-participant context:** name-prefixed turns, **Send to AI** / **Add to chat**, late-sync notes.
+* **Local-first:** IndexedDB stays canonical; the mailbox is transport only.
 
-* **Unified API Adapter Layer:**
-  * **OpenAI:** Streaming chat completions via native `fetch`.
-  * **Anthropic:** Native browser calls utilizing the `anthropic-dangerous-direct-browser-access: "true"` header.
-  * **Google Gemini:** Direct streaming endpoints via native `fetch` with token-by-token parsing.
-  * Default provider/model selectable in Settings; API key stored per provider.
+### Privacy & Encryption
+* **Encryption at rest:** AES-GCM-256 for all content, always on — there is no unencrypted mode.
+* **Password optional:** Without a password, the key is stored on-device (a "Not protected" indicator is shown); with one, Calyx prompts on every reload and supports idle auto-lock (default 15 minutes).
+* **Recovery key:** Shown once when a password is set. Losing both password and recovery key makes data permanently unrecoverable — there is no backdoor.
+* **Encrypted backups:** Always encrypted. See [`docs/encryption.md`](docs/encryption.md).
 
-* **Streaming:**
-  * Real-time Server-Sent Events (SSE) stream consumption with live-rendered assistant bubble and animated "thinking" indicator.
+### Chat, Files & Rendering
+* Create, rename (with auto-proposed titles), pin, delete, and search chats by title.
+* **Images:** File-picker ingestion with client-side normalization (≤1568px, WebP with PNG/JPEG fallback) and thumbnails.
+* **Documents:** PDF text extraction (`pdf.js`, configurable page/size limits) and `.txt`/`.md` ingestion with SHA-256 deduplication. Documents are pinned to the chat and reused every turn, with per-file and total estimated token counts and a configurable warning threshold.
+* **Safe rendering:** Markdown via `marked.js`, sanitized with `DOMPurify`, code highlighted with `highlight.js` and a one-click Copy button.
+* Light/dark theme, toast notifications, responsive layout down to touch devices.
 
-* **Core Conversation UX:**
-  * Create, select, and delete chat sessions (with confirmation on delete).
-  * Inline chat renaming (double-click title or list item) with auto-generated title proposal based on the initial user turn.
-  * Chat pinning to keep priority threads fixed at the top of the sidebar.
-  * Sidebar search filtering chats by title.
-  * Auto-resizing prompt input field (`Enter` to send).
-
-* **File Attachments:**
-  * Image ingestion (file picker) with client-side normalization (resize to ≤1568px, re-encoded to WebP — JPEG/PNG fallback where WebP encoding isn't available) and visual thumbnail previews in the attachment tray and message bubbles; images are sent to the model API for every turn still in the raw (uncompacted) context window.
-  * PDF text extraction via `pdf.js`, bounded by configurable page and file-size limits.
-  * Plain-text (`.txt`, `.md`) ingestion via `FileReader`, with whitespace normalization and SHA-256 content deduplication.
-  * **Chat-Level Documents:** Text/PDF attachments are pinned to the chat (not the message) and reused across every turn, with a chip bar showing per-file and total estimated token counts (configurable warning threshold).
-  * **Prompt Caching:** Chat documents are assembled into a `<documents>` block placed in the system/instruction area — Anthropic requests mark it `cache_control: ephemeral`; OpenAI and Gemini benefit from automatic prefix caching.
-
-* **Render Pipeline & Content Security:**
-  * Markdown parsing with `marked.js`.
-  * DOM sanitization using `DOMPurify` to eliminate XSS risks from untrusted model outputs.
-  * Code block syntax highlighting with `highlight.js`, accompanied by a one-click "Copy" button.
-
-* **Settings & Security Window:**
-  * Modal drawer to store API keys directly to IndexedDB (OpenAI, Anthropic, Gemini).
-  * Default provider and model (free-text) configuration.
-  * Global system prompt configuration.
-  * Configurable PDF page-count and file-size limits.
-  * Light/dark theme toggle (persisted).
-
-* **Data Portability:**
-  * **Full export:** Every stored table — chats, messages, files, settings, and any future table added to the database — is streamed into a single encrypted `.calyx` backup file (`calyx-backup-<timestamp>.calyx`), with no size-driven memory ceiling. API keys and any other credential-shaped field (tokens, secrets, passwords, authorization headers) are always excluded.
-  * **Full import:** Restore from a Calyx backup in two modes — **Replace** (wipe local data and restore from the file) or **Merge** (add file records to local data, newest `updatedAt` wins on conflict). API keys are never imported; your locally configured keys are always kept. Legacy plaintext `.ndjson.gz` backups from older Calyx versions can still be imported (read-only; re-encrypted on write).
-  * The backup file is validated end-to-end (format, schema compatibility, record integrity) before any data is written, and the browser's native "Save As" dialog is used where supported so you choose exactly where backups are written.
-
-* **Encryption at Rest:**
-  * All chat content, memories, files, and settings (except theme) are encrypted in IndexedDB with AES-GCM-256, always — there is no unencrypted mode.
-  * **First launch:** a one-time screen offers "Set password (recommended)" or "Continue without password" — either choice can be changed later in Settings → Security with no data re-encryption, only the key wrapping changes.
-  * **Password optional:** by default the encryption key is stored on-device so Calyx opens instantly, same as before; a "Not protected" indicator shows in the sidebar. This protects your data if the browser profile/files are copied or inspected directly (e.g. disk image, cloud sync), but **not** against anyone who can open this browser profile on this device — there is no unlock prompt in this mode.
-  * **Recovery key:** shown once when a password is set; it's the only way to recover your data if the password is forgotten. Losing both the password and the recovery key makes the data permanently unrecoverable — there is no backdoor.
-  * **Unlock & auto-lock:** password mode prompts for the password or recovery key on every reload, with a manual Lock button and an idle auto-lock timer (default 15 minutes, configurable, password mode only).
-  * **Encrypted exports:** backup files are always encrypted — with your account password/recovery key (password mode) or a one-time export password you set at export time (no-password mode).
-  * Existing installs upgrade automatically on first load of this version; data is sealed in place with no prompt, keeping the no-password default until you opt in to a password.
-
-* **Feedback:**
-  * Toast notifications for errors and confirmations.
+### Data Portability
+* **Full export:** Every stored table is streamed into a single encrypted `.calyx` file with no size-driven memory ceiling. API keys and any credential-shaped field are always excluded.
+* **Full import:** **Replace** (wipe local data and restore) or **Merge** (newest `updatedAt` wins). API keys are never imported. Legacy plaintext `.ndjson.gz` backups remain importable.
+* Files are validated end-to-end before any data is written.
 
 ---
 
-### Phase 2: Power User UX & Document Intelligence
+## 6. Roadmap
 
-*Goal: Turn Calyx into a high-utility knowledge tool with rich output rendering and richer client-side ingestion.*
+Planned features, grouped by theme (not in priority order). Everything not listed here is already covered in [Available Now](#5-available-now).
 
-* **Chat Organization & Discovery:**
-  * **Full-Text Search:** Extend search to match message bodies, not just chat titles.
+### Agentic Capabilities
+* **Model Context Protocol (MCP):** Native client support. Connect to local or remote MCP servers via WebSocket bridges (`ws://localhost:...`) or SSE endpoints, with automatic tool discovery, schema parsing, and model-driven tool loops inside the chat.
+* **Skills:** Attach local files or remote URLs of specialized instructions to agents. Skills are advertised to the agent, which reads them dynamically when needed.
+* **File access:** Let agents read local files under user control.
+* **Native Task Management (ToDo):** Tool calling that lets the model read, write, and manage a persistent ToDo list stored in IndexedDB and rendered natively in the UI.
 
-* **Client-Side Document & Vision Ingestion:**
-  * **Drag-and-Drop & Clipboard Paste:** Ingest images by dragging onto the window or pasting from clipboard, in addition to the file picker.
+### Conversation Control
+* **Chat Forking:** Branch a new thread from any historical message, preserving context up to that point.
+* **Message Editing & Regeneration:** Edit a previous user prompt, or regenerate a reply using a different agent, without deleting earlier attempts. Alternatives are browsable in a carousel ("Turn 1 of N").
 
-* **Render Pipeline Enhancements:**
-  * LaTeX mathematical formula rendering via KaTeX.
+### Discovery & Output
+* **Full-Text Search:** Extend search from chat titles to message bodies.
+* **LaTeX rendering:** Mathematical formulas via KaTeX.
+* **Markdown Export:** Clean, human-readable `.md` output with timestamps, system prompts, and message bodies.
 
-* **Formatted Chat Export & Archival:**
-  * **Markdown Export:** Clean, human-readable `.md` output containing timestamps, system prompts, and message bodies.
-  * **Self-Contained HTML Export:** Styled, standalone read-only transcripts ready for sharing.
-
-* **Generation Control:**
-  * **Stop Generation:** Instant cancellation of an in-flight response using `AbortController`.
-
-* **Model Selection:**
-  * Curated per-provider model dropdown (replacing the current free-text model field).
-
----
-
-### Phase 3a: Profiles & Persistent Memory — ✅ Complete
-
-*Goal: Turn Calyx into a system that remembers people, accounts, and projects across many separate conversations — the foundation for every use case in the section above.*
-
-* **Profiles:** Optional named containers (e.g., "Jane D. — Therapy", "Acme Corp — Advisory") that group related chats ("sessions") and carry a persona system prompt, layered after the global prompt.
-* **Inline Memory Capture:** The model continuously assesses the conversation and appends `<memory category="..." when="...">` tags to its replies; Calyx parses, saves, and hides them, surfacing each as a dismissible chip under the message.
-* **Membership-Derived Profile Memory:** Memories are owned by the chat they originated in; a profile's context is the live union of memories from every chat currently assigned to it. Assigning/un-assigning a chat changes context immediately — no copying, no cross-chat edits.
-* **Chronological Grounding:** Memories are never edited or superseded by the app — differences over time are left for the model to interpret as evolution, using per-memory `when`/`category`/timestamp metadata and session labels.
-* **Deterministic Memory Selection:** Pinned memories and configurable "cornerstone" categories (trait, value, goal, agreement by default) are always included; remaining memories fill by recency up to a configurable budget; memories that don't fit are still recoverable via a zero-dependency BM25 keyword-recall pass matched against the live conversation.
-* **Session Digests:** Each chat maintains a short, incrementally-updated digest injected (instead of full memories) when referencing other sessions in a profile, refreshed on chat switch, lazily before sending, or via a per-profile "Refresh digests" action.
-* **Segmented Rolling Compaction:** Older turns beyond a configurable raw-turn window are summarized into frozen "segments" (never re-summarized individually); only the oldest segments are merged further when the segment budget is exceeded. Original messages are never deleted. Auto-triggers at a configurable % of the context budget, or on demand via "Compact now".
-* **Memory Review Panel:** Per-chat panel to view, pin, edit, delete, and manually add memories, plus a read-only view of the live profile memory pool with out-of-context items greyed out.
-* **Model-Proposed Session Branching:** When a profile chat's topic drifts, the model can propose continuing it in a new session of the same profile; Calyx shows a confirmation card (editable title, Create/Dismiss) rather than creating anything automatically. The current chat stays open — the new session is linked back via a memory in each chat, with no manual setup required.
-
----
-
-### Phase 3b: Advanced Conversation Control & Specialized Agents
-
-*Goal: Provide nonlinear thinking tools, precise cost tracking, and persona-driven agent workflows.*
-
-* **Nonlinear Conversation Control:**
-  * **Chat Forking:** Branch a new conversation thread from any historical message turn, preserving context up to that point.
-  * **Message Editing & Regeneration:** Edit any previous user prompt and re-run inference from that juncture without deleting previous attempts.
-  * **Alternative Message Swapping:** Carousel through regenerated assistant responses (Turn 1 of N).
-
-* **Granular Context Controls:**
-  * **Context Cache:** Leverage provider-side prompt/context caching (e.g., Anthropic, OpenAI) to reduce redundant token cost on repeated or growing context.
-
-* **Browser-Native Agentic Tools:**
-  * **Specialized Agents System:** Create custom "Agents" (e.g., Law Advisor, Medical Advisor, Finance Specialist) by configuring a title, provider, model, and an agent-specific system prompt.
-  * **Dynamic Inference Parameters:** Per-agent parameters defined as freeform, addable/removable name-value tags (e.g. `temperature`, `top_p`, `effort`) rather than a fixed set of fields — so agents stay compatible as providers retire or introduce new parameters over time.
-  * **Skill Files:** Enhance agents by uploading local files or linking remote URLs containing specialized instructions or structured tools. These skills are "advertised" to the agent, allowing it to read them dynamically when necessary.
-  * **Agent-Driven Conversations:** Start new chats by selecting a specific agent.
-  * **Mid-Conversation Agent Switching:** Change the active agent at any point during a chat session. The new agent inherits the entire conversation history and context seamlessly, replacing the simpler "Mid-Conversation Provider Switching" concept.
-  * **Native Task Management (ToDo):** Built-in tool calling allowing the LLM to read, write, and manage a persistent ToDo list stored in IndexedDB, rendered natively in the UI.
-
-* **Dual-Model Compare Mode:**
-  * Side-by-side prompt dispatch: send the identical prompt simultaneously to two providers to evaluate reasoning, latency, and tone side by side.
-
+### Settings & Insight
+* **Model Selection:** Curated per-provider model dropdown, replacing the free-text model field.
 * **Token & Cost Telemetry:**
-  * **Live Conversation Cost:** Calculate and display live cost per chat, updated at the end of each message stream based on exact API usage statistics.
-  * **Dynamic Pricing Engine:** Read real prices directly from the API response if available. If not, fallback to manual price inputs (global per model) configured in Settings.
-  * **Adaptive Display:** If prices are available, display the cost in dollars ($). If prices are missing, display raw token counts. If manual prices are added later, historical token counts automatically convert to dollar displays.
+  * **Live conversation cost** per chat, updated after each stream from exact API usage statistics.
+  * **Dynamic pricing:** read prices from the API response when available; otherwise fall back to manual per-model prices in Settings.
+  * **Adaptive display:** dollars when prices are known, raw token counts when not; historical counts convert automatically once prices are added.
 
 ---
 
-### Phase 4: Frontier Integrations & Agentic Protocols
+## 7. Architecture Constraints
 
-*Goal: Elevate Calyx into an extensible local agentic workstation.*
-
-* **Model Context Protocol (MCP) Integration:**
-  * Native client support for Anthropic's Model Context Protocol.
-  * Connect the browser UI to local or remote MCP servers via WebSocket bridges (`ws://localhost:...`) or SSE endpoints.
-  * Automatic tool discovery, schema parsing, and model-driven tool execution loops directly inside the chat interface.
-
-* **Client-Side Media Compression:**
-  * Browser-side Canvas/Wasm image optimization to scale and compress oversized images before API dispatch, cutting token costs and latency.
-
-* **Offline/Hybrid Local LLM Support:**
-  * WebGPU-accelerated local inference fallback (via WebLLM/Wasm) for zero-connectivity prompt handling.
-  * Seamless switching between local on-device models and frontier cloud APIs.
-
-* **Local Server Endpoints (LM Studio / Ollama):**
-  * New provider adapter targeting OpenAI-compatible chat completions APIs exposed by local inference servers (LM Studio, Ollama, and similar).
-  * Settings: configurable base URL (default `http://localhost:1234/v1`), optional API key, and free-text model name.
-  * Supports `localhost`, LAN IPs/hostnames, and publicly resolvable hostnames — enabling on-machine, LAN-hosted, or remotely reachable local-model servers.
-
-* **Shared Profiles (Collaboration):** *(see [`docs/sharing.md`](docs/sharing.md))*
-  * Share one profile (its chats, messages, memories, files, images) between devices or people through an optional self-hosted PHP mailbox ([`sync-server/`](sync-server/README.md)) — works from `file://` and `https://`. Requires password mode.
-  * Local-first: IndexedDB stays canonical, the mailbox is transport only. Everything is end-to-end encrypted and signed client-side (per-share profile key, Ed25519 device/owner keys); the server never sees plaintext, names, or titles.
-  * Owner-managed membership (invite + mandatory safety-code confirmation, member removal with key rotation, owner recovery from a `.calyx` backup); members may only add content.
-  * Context composition for multiple participants: name-prefixed turns, "Send to AI" / "Add to chat", late-sync notes.
-
----
-
-## 4. Architecture Constraints
-
-These rules are non-negotiable for all future development iterations and must be enforced at every phase.
+These rules are non-negotiable for all future development and must be enforced in every change.
 
 * **Export/Import Parity:** The backup pipeline iterates all Dexie tables generically — any new table or field is included automatically with no code change required. The only permitted exclusions are secret-shaped fields (API keys, tokens, passwords, authorization headers), stripped on export and ignored on import by a central pattern-based registry, and the `LOCAL_ONLY_TABLES` registry in `index.html` (`vault`, `identity`, `syncState`, `outbox` — device-local keys, keyring, and transport state with no portable meaning), which never leave the device (see [`docs/architecture.md`](docs/architecture.md) §8.1, §8.4). No non-secret setting may exist that cannot round-trip through a backup file.
-* **Remote Sync Coverage:** Every record of a shared profile (except derived digests/segments) is included in its sync payload; global settings, secrets, `vault` and local-only tables are never synced.
+* **Remote Sync Coverage:** Every record of a shared profile (except derived digests/segments) is included in its sync payload, with one exception: the per-device agent tables `agents` and `chatAgents` (a device's agent definitions and per-chat agent choice) are exported in backups but never synced; only `messages.agentName` travels with a message. Global settings, secrets, `vault` and local-only tables are never synced.
 * **Minimal HTML Footprint:** `index.html` must remain as small as possible. Heavy libraries, renderers, and optional features must be loaded dynamically from CDNs at runtime — never bundled inline.
 * **Pinned CDN Versions:** All CDN dependencies must reference a specific, immutable version (e.g., `@1.2.3`). Unpinned or `@latest` references are prohibited to prevent upstream breaking changes.
 * **Offline Resilience:** Core functionality must remain operational without network access. CDN-loaded assets must degrade gracefully or be cached; the user must never be left with a broken interface due to a failed CDN fetch.
@@ -251,3 +188,14 @@ These rules are non-negotiable for all future development iterations and must be
 * **Mandatory Client-Side Encryption (Sync/Export):** Everything synced to remote storage or written to a backup file must be encrypted client-side (AES-GCM via Web Crypto API) before transmission or disk write. No plaintext user data may leave the browser.
 * **Data-Access Layer Only:** All reads/writes of encrypted tables must go through the `seal`/`open` envelope helpers and their `db*` wrappers (`dbGet`, `dbAdd`, `dbPut`, `dbPatch`, etc.) — never raw `db.<table>.get/put/add` on encrypted fields. Future tables are encrypted by default; only `id`/`updatedAt` are plaintext unless explicitly added to `PLAIN_FIELDS`.
 * **Native-First Dependencies:** Prefer native browser APIs and ES module patterns over adding new external libraries. Every new dependency must be justified against an equivalent native implementation.
+
+---
+
+## 8. Documentation
+
+| Document | Contents |
+|---|---|
+| [`docs/architecture.md`](docs/architecture.md) | Tech stack, storage schema, provider layer and agents, context assembly, backups |
+| [`docs/encryption.md`](docs/encryption.md) | Key hierarchy, record envelope, encrypted backup format |
+| [`docs/sharing.md`](docs/sharing.md) | Shared-profile design: keys, sync engine, roles, mailbox API |
+| [`sync-server/README.md`](sync-server/README.md) | Installing and hardening the self-hosted PHP mailbox |

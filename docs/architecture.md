@@ -11,7 +11,7 @@
 *   **PDF Parsing:** PDF.js (via CDN) for client-side text extraction.
 
 ## 2. Storage Schema (IndexedDB / Dexie)
-Database name: **`Calyx`** (schema version 5).
+Database name: **`Calyx`** (schema version 6).
 
 **Encryption at rest:** Every table except `vault` stores records as an envelope — a small set of plaintext index fields (needed for Dexie `where()` queries) plus one encrypted blob (`enc: { v, kid, iv, ct }`, AES-GCM-256) holding everything else. See [`encryption.md`](encryption.md) for the key hierarchy and backup format. The **`vault`** table (`key` primary key, single row `'keyring'`) holds the keyring — wrapped master-secret slots (password/recovery/device) — and is never included in export/import or sync (see `LOCAL_ONLY_TABLES`, §8.4).
 
@@ -32,30 +32,48 @@ Database name: **`Calyx`** (schema version 5).
     *   **`outbox`** (`id`, `shareId`, `createdAt`) — captured, not-yet-pushed ops. Local-only.
     *   **`tombstones`** (`id` = `table:recordId`, `shareId`, `hlc`) — owner-only deletes of shared-profile records. Synced and exported.
 *   **Shared-profile fields:** `profiles.shareId` (indexed, plaintext, nullable); `hlc` (plaintext, `wallMs:counter:deviceId`) on every synced table (`profiles`, `chats`, `messages`, `memories`, `files`, `images`); `authorMemberId` on shared-profile records; `messages.authorDeviceId`, `aiRequested` (user turns; `false` = "Add to chat"), `model` (assistant turns); local-only `messages.syncedAt` (late-block marker, never synced).
+*   **Agent tables** (see §3.1):
+    *   **`agents`** (`id`, `updatedAt`) — `{ name, provider, endpointId?, model, params, createdAt, updatedAt }`. `provider` is a `PROVIDERS` id, `endpointId` only for `local`, `params` a raw JSON string (a plain object, possibly empty) parsed on each send. Encrypted, exported in backups, **not** synced (not in `SYNCED_TABLES`) and not local-only (not in `LOCAL_ONLY_TABLES`).
+    *   **`chatAgents`** (`id` = chatId, `updatedAt`) — `{ agentId }` (`null` = explicit Default). The per-chat agent choice on this device. Encrypted, exported, never synced; deleted with its chat.
+*   **Agent fields:** `messages.agentName` (assistant turns — send-time snapshot of the agent name, `"Default"` when the default or a fallback was used; syncs with the message); `settings.lastAgentId` (agent given to new chats).
 *   **`settings`**: Key-value pairs (`{ key, value, updatedAt }`).
     *   `systemPrompt` (Global — layered after the fixed built-in protocol block, before any profile persona prompt; see §7.4)
-    *   `openaiApiKey`, `anthropicApiKey`, `geminiApiKey` — **secret**, see §8.1
-    *   `selectedModel` (Default: `gpt-5.6-terra`, `claude-sonnet-5`, `gemini-3.1-pro-preview`)
+    *   `openaiApiKey`, `anthropicApiKey`, `geminiApiKey`, `openrouterApiKey` — **secret**, see §8.1
+    *   `selectedProvider` (any `PROVIDERS` id, see §3), `selectedModel` (free text; default `gpt-5.6-terra`, `claude-sonnet-5`, `gemini-3.1-pro-preview`), `selectedEndpointId` (local endpoint used when the provider is `local`)
+    *   `localEndpoints` — `[{ id, name, baseUrl }]` (non-secret, exported). `baseUrl` is `http:`/`https:` only, trailing slash stripped. Each endpoint's optional key lives in its own row `endpoint.<id>.apiKey` — **secret** by `SECRET_KEY_PATTERN` (never exported, kept locally on Replace-import). Removing an endpoint deletes its key row and clears any selection pointing at it.
     *   `theme` (light/dark)
     *   `pdfPageLimit` / `pdfSizeLimit`
     *   `docTokenWarn` (estimated token threshold for the chat-files warning toast; default `100000`)
     *   `maxOutputTokens`
-    *   `utilityProvider` / `utilityModel` — provider+model used for segment summaries and session digests (default: same as chat)
+    *   `utilityProvider` / `utilityModel` / `utilityEndpointId` — provider+model(+local endpoint) used for segment summaries and session digests (default: same as chat)
     *   `contextBudget` (tokens, default `200000`), `compactTriggerPct` (default `70`), `minRawTurns` (default `20`) — drive segmented compaction, see §7.6
     *   `memoryBudgetPct` (default `30`, % of `contextBudget`) — caps how many profile memories are injected per turn
     *   `cornerstoneCategories` (default `['trait','value','goal','agreement']`) — memory categories always included regardless of budget
     *   `branchSessions` (default `true`) — whether the model may propose a new session for a drifting topic, see §7.8
     *   `autoLockMinutes` (default `15`, `0` = off) — idle auto-lock timeout, password mode only; see [`encryption.md`](encryption.md) §6
 
-**Future tables** (agents, MCP server definitions, skills, to-dos, etc.) must declare an `id` (UUID) primary key and an `updatedAt` field to automatically participate in export/import/sync. New fields on existing tables are encrypted by default (see above); add to `PLAIN_FIELDS` only if genuinely needed as a Dexie index.
+**Future tables** (MCP server definitions, skills, to-dos, etc.) must declare an `id` (UUID) primary key and an `updatedAt` field to automatically participate in export/import/sync. New fields on existing tables are encrypted by default (see above); add to `PLAIN_FIELDS` only if genuinely needed as a Dexie index.
 
 **Known risk — shared `file://` storage origin:** When opened via `file://` (double-click, local path), all local HTML files share a single browser-wide storage origin (literal origin `"file://"`, with no per-folder/per-filename isolation in Chromium). Consequently: (1) moving, renaming, or copying `index.html` anywhere on the same machine, in the same browser profile, continues to see the same `Calyx` database — this is expected and relied upon (e.g. portable-browser installs on a USB stick carry their profile, and thus the DB, with them across machines); (2) any other local HTML file opened in that same browser profile that also creates an IndexedDB named `Calyx` would read/write the *same physical database*, with no isolation — a theoretical collision/corruption risk. Mitigations (unique DB name, boot-time fingerprint check) were considered and deliberately deferred; this is accepted as a documented risk rather than an active defense.
 
 ## 3. Model API Abstraction Layer
 A unified class/functions to handle API communication, supporting **streaming** for all providers.
-*   **OpenAI Adapter:** Uses `fetch` to OpenAI's chat completions endpoint. Default model: `gpt-5.6-terra`.
+*   **Provider registry:** the `PROVIDERS` constant (`{ id, label, kind, baseUrl?, keySetting?, keyRequired }`) lists `openai`, `anthropic`, `gemini`, `openrouter` and `local`. `kind` is the wire protocol: `openai` (Chat Completions), `anthropic` (Messages) or `gemini` (`streamGenerateContent`). Settings dropdowns are generated from it.
+*   **Target resolution:** `resolveTarget(settings, { provider, model, endpointId })` returns `{ provider, kind, model, baseUrl, apiKey, maxOutputTokens }` and throws a clear error for a missing required key or unknown/invalid local endpoint.
+*   **Dispatcher:** `streamChat(target, ctx, meta, extraBody)` is the single entry point. It shapes the system prompt per kind (`buildAnthropicSystemBlocks` for Anthropic, `buildFlatSystemText` as a leading `system` message for OpenAI-kind and as `systemInstruction.parts` for Gemini) and calls the matching adapter. Used by `sendMessage`, `callUtilityModel` (utility provider/model/endpoint, falling back to the main settings) and, via `resolveTarget`, the `hasApiKey` check.
+*   **OpenAI-kind Adapter (`streamOpenAI`):** `POST ${baseUrl}/chat/completions`; `Authorization: Bearer` is sent only when a key exists. Serves OpenAI (default model `gpt-5.6-terra`), OpenRouter (`https://openrouter.ai/api/v1`, no `HTTP-Referer`/`X-Title` headers) and Local/LAN endpoints (LM Studio, Ollama, any OpenAI-compatible server). Errors are prefixed with the provider label. A network `TypeError` against a `local` endpoint raises a hint covering LM Studio CORS, Ollama `OLLAMA_ORIGINS` (`file://` pages send `Origin: null`), https→http mixed content, and Chrome Private Network Access.
+*   **Local/LAN endpoints:** `normalizeBaseUrl` accepts `http:`/`https:` only and drops credentials, query, hash and trailing slashes. Plain `http://` is allowed (typical for LAN servers) and is **not encrypted in transit** — prompts and any endpoint key are visible to the local network. OpenRouter relays requests to the upstream model provider, so it is not a direct-to-model path.
 *   **Anthropic Adapter:** Uses `fetch` to Anthropic's Messages API. Injects `anthropic-dangerous-direct-browser-access: "true"`. Default model: `claude-sonnet-5`.
 *   **Gemini Adapter:** Uses `fetch` to Google's REST endpoints. Default model: `gemini-3.1-pro-preview` (or `models/gemini-3.1-pro-preview`).
+*   Adapters read model and key from the resolved `target`; request bodies are unchanged (except for agent `params`, §3.1). Thinking/reasoning text is ignored. Assistant messages record `target.model` in `messages.model`.
+
+### 3.1 Agents
+An **agent** bundles provider, (local endpoint,) model and raw JSON `params`. Managed in Settings → Agents; chosen per chat via the picker next to the send button ("Default" + all agents).
+*   **Resolution** (`agentResolution` / `resolveSend` in `index.html`): `chatAgents` row with an existing agent → that agent. Row with `agentId` pointing at a missing agent, or a shared-profile chat (`profile.shareId` set) with no row → **Default as a stand-in (fallback)**: the picker shows an amber border and warning icon with a tooltip giving the reason (agent deleted / no agent selected on this device for a shared chat). Otherwise (no row in a non-shared chat, or an explicit `agentId: null` row) → plain Default (`selectedProvider`/`selectedModel`/`selectedEndpointId`).
+*   **Picker:** changing it upserts the chat's `chatAgents` row and sets `settings.lastAgentId`. A new chat (or branch session) gets a row from `lastAgentId` if that agent still exists.
+*   **Params:** `mergeParams(body, params)` deep-merges into the provider request body for **main chat sends only** (never utility calls). Plain objects merge recursively; arrays and scalars replace; agent values win. Top-level `model`, `messages`, `stream`, `system`, `contents`, `systemInstruction` are skipped; `__proto__`, `constructor`, `prototype` are skipped at every depth. On save, `JSON.parse` must yield a plain object (empty allowed), otherwise an inline error is shown.
+*   **Badge:** assistant bubbles show `agentName · model`; older messages without `agentName` show the model only.
+*   **Sync/backup:** `agents` and `chatAgents` are included in backups but never captured into the shared-profile `outbox`; only `messages.agentName` travels with the message.
 
 ## 4. Multi-modal Processing Pipeline
 *   **Images:** Decoded via `createImageBitmap` (applies EXIF orientation, strips metadata), downscaled on canvas to a max 1568px longest side, and re-encoded to WebP (quality 0.85) — falling back to PNG (if the source had transparency) or JPEG when the browser's canvas can't encode WebP (e.g. Safari). Animated GIFs are reduced to their first frame; formats the browser cannot decode (e.g. HEIC on Chrome/Firefox) are rejected with a toast. The normalized base64 result is persisted in the `images` table (`normalizeImage` in `index.html`), referenced from the message via `attachments[].imageId`, and rendered as a thumbnail in both the input tray and the message bubble. Sent to the model API as an `images` array on every user turn still within the raw (uncompacted) context window (§7.6); turns folded into a compaction segment are replaced with an `[image: name]` text placeholder. Each image adds ~1600 tokens to the context estimate. Each provider adapter maps this neutral shape to its own wire format (`toOpenAIMessage`/`toAnthropicMessage`/`toGeminiContent`).
@@ -71,9 +89,9 @@ A unified class/functions to handle API communication, supporting **streaming** 
 *   **Chat View (Center):**
     *   **Header:** Editable chat title, session-number badge (within its profile), profile assign/un-assign dropdown, "Compact now", "Memories" panel toggle, pin toggle.
     *   **Message Stream:** Scrollable area. Auto-scrolls during streaming. Markdown rendered, sanitized, code highlighted with "Copy Code" buttons. A divider marks turns folded into a compaction segment (expandable to view the summary). Assistant messages carry dismissible chips for any memory saved from that reply.
-    *   **Input Area:** Auto-resizing textarea, paperclip icon for uploads, file preview thumbnails, send button.
+    *   **Input Area:** Auto-resizing textarea, paperclip icon for uploads, file preview thumbnails, agent picker (§3.1), send button.
 *   **Memory Panel (Right, toggleable):** Tabs for "This session" (editable/pinnable/deletable, manual-add form) and "Profile" (read-only live pool, out-of-context items greyed). Inline panel at ≥1280px, overlay below.
-*   **Modals:** Settings window (sectioned: General, Providers & Models, Memory & Context, Documents & Output; full-screen below 1024px), Profile editor (name, persona prompt, sharing, delete with optional cascade).
+*   **Modals:** Settings window (sectioned: General, Providers & Models, Agents, Memory & Context, Documents & Output, Security, My Identity; full-screen below 1024px), Profile editor (name, persona prompt, sharing, delete with optional cascade).
 *   **Responsive rules:** desktop (≥1280px) layout is the reference; touch sizing uses `pointer: coarse` (input-type based, never width-based), safe-area insets are honored, form controls use ≥16px font on touch devices to prevent iOS zoom.
 
 ## 6. Data Portability
@@ -92,7 +110,7 @@ A **profile** (`profiles` table) is an optional, named container grouping chats 
 Memories are **owned by the chat they originated in** (`memory.chatId`). A profile's available memory is computed live as the union of memories from every chat *currently* assigned to that profile — nothing is copied or duplicated. Assigning a chat brings its memories into scope immediately (for new and already-open sessions); un-assigning removes them just as immediately. Conflicting facts across sessions are **never reconciled automatically** (no LLM-driven supersede/merge) — both remain visible, ordered chronologically with session labels, and the chat model is instructed to interpret differences as evolution rather than error (see the protocol block, §7.5). Memories are never auto-deleted.
 
 ### 7.3 Memory Capture
-The model appends inline `<memory category="..." when="..." source="...">fact</memory>` tags to its own replies (`extractMemoryTags`/`stripMemoryTagsForDisplay` in `index.html`). Calyx strips these tags from the displayed/stored message, hides partial tags while streaming, validates category/length/attributes, and persists one `memories` row per tag with a back-reference (`message.memoryIds`) for UI attribution (chips, undo). Only assistant output is parsed — never user messages or documents. Memory content is escaped on injection so it cannot break block structure. No tool-calling loop is required — this works identically across all three providers.
+The model appends inline `<memory category="..." when="..." source="...">fact</memory>` tags to its own replies (`extractMemoryTags`/`stripMemoryTagsForDisplay` in `index.html`). Calyx strips these tags from the displayed/stored message, hides partial tags while streaming, validates category/length/attributes, and persists one `memories` row per tag with a back-reference (`message.memoryIds`) for UI attribution (chips, undo). Only assistant output is parsed — never user messages or documents. Memory content is escaped on injection so it cannot break block structure. No tool-calling loop is required — this works identically across all providers and agents.
 
 ### 7.4 Context Assembly & Memory Selection
 Per turn, context is assembled stable-to-volatile for maximum prompt-cache reuse (see `buildContextForChat` in `index.html`):
@@ -150,7 +168,7 @@ Any object key (including nested, e.g. a future MCP server's `headers.Authorizat
 ### 8.2 Backup File Format
 Current format is an **encrypted `.calyx` container** (magic bytes, plaintext JSON header, chunked AES-GCM ciphertext). The plaintext payload inside is a gzip NDJSON stream:
 ```
-{"type":"header","format":"calyx-backup","version":5,"dbSchema":5,"exportedAt":"…"}
+{"type":"header","format":"calyx-backup","version":5,"dbSchema":6,"exportedAt":"…"}
 {"type":"record","table":"chats","data":{…}}
 …
 {"type":"footer","counts":{"chats":N,"messages":N,…}}

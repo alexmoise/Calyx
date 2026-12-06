@@ -96,7 +96,7 @@ File: `calyx-backup-<ISO>.calyx` (binary).
 chunk = [u32 ctLen][ct]   // AES-GCM, 64 KiB plaintext
 ```
 - Header (plaintext, authenticated as AAD of every chunk):
-  `{ format:"calyx-backup", version:5, dbSchema:5, exportedAt, enc:{ alg:"AES-GCM-256", chunk:65536, ivPrefix, fileKeyWraps:[…], keyring? } }`
+  `{ format:"calyx-backup", version:5, dbSchema:6, exportedAt, enc:{ alg:"AES-GCM-256", chunk:65536, ivPrefix, fileKeyWraps:[…], keyring? } }`
 - Random per-file key FK; `fileKeyWraps`:
   - `{ type:"kid", kid, iv, wrapped }` — FK wrapped by EK (same instance → silent import).
   - Password mode: header embeds the password + recovery slots of the keyring → another instance imports with the source password or recovery key.
