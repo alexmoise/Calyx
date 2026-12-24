@@ -8,12 +8,12 @@
 Options -Indexes -MultiViews -ExecCGI
 
 <IfModule mod_authz_core.c>
-    <FilesMatch "^(?!index\.php$)(.*\.(php|phps|inc|md|json|log|bak|txt|ini)|\..*)$">
+    <FilesMatch "^(?!index\.php$)(.*\.(php|phps|inc|md|json|log|bak|txt|ini|orig|old|save|swp|swo|dist)|.*~|\..*)$">
         Require all denied
     </FilesMatch>
 </IfModule>
 <IfModule !mod_authz_core.c>
-    <FilesMatch "^(?!index\.php$)(.*\.(php|phps|inc|md|json|log|bak|txt|ini)|\..*)$">
+    <FilesMatch "^(?!index\.php$)(.*\.(php|phps|inc|md|json|log|bak|txt|ini|orig|old|save|swp|swo|dist)|.*~|\..*)$">
         Order allow,deny
         Deny from all
     </FilesMatch>

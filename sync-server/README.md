@@ -57,20 +57,21 @@ This is **one PHP file**. There is no database, no Composer, no build step.
    php -r "echo bin2hex(random_bytes(16)), PHP_EOL;"          # the secret
    php -r "echo password_hash('paste-the-secret-here', PASSWORD_ARGON2ID ?? PASSWORD_DEFAULT), PHP_EOL;"  # its hash
    ```
-4. Copy `config.example.php` to `config.php`, place it **next to**
-   `index.php` (or anywhere PHP can `require` it — it is never served
-   directly, `.htaccess` blocks everything except `index.php`), and set:
+4. Copy `config.example.php` to `config.php` and place it exactly **one
+   level above the web root** (`DOCUMENT_ROOT/../config.php`, e.g. next to
+   `public_html`). `index.php` loads it only from there, so it can never be
+   served over HTTP. Do not keep a copy next to `index.php`. Then set:
    - `data_dir` → the absolute path created in step 2.
    - `create_secret_hash` → the hash from step 3.
    - Review `limits`, `retention_days`, `rate_limits` — defaults are
      reasonable for a few shares and a handful of devices.
-5. Verify `.htaccess` is in effect: requesting `config.php` (or any other
-   `.php`/`.json`/`.md`/`.log`/`.txt`/dotfile except `index.php`) over HTTP
-   must return `403 Forbidden`, and any other unknown URL must return the
-   JSON `{"error":"not_found"}` (every request is routed to `index.php`).
-   If `config.php` is not `403`, your host ignores `.htaccess` for this
-   directive set — contact your host or switch to a VPS/NGINX setup (not
-   covered by this guide).
+5. Verify `.htaccess` is in effect: requesting any `.php`/`.json`/`.md`/
+   `.log`/`.txt`/`.bak`/dotfile/editor-backup (`~`, `.swp`, `.orig`) except
+   `index.php` over HTTP must return `403 Forbidden`, and any other unknown
+   URL must return the JSON `{"error":"not_found"}` (every request is
+   routed to `index.php`). If such a request is not `403`, your host
+   ignores `.htaccess` for this directive set — contact your host or switch
+   to a VPS/NGINX setup (not covered by this guide).
 6. In Calyx, open a profile's **Sharing** panel and enter this server's
    base URL (e.g. `https://example.com/calyx-sync` or, for a dedicated
    host, `https://sync.example.com`) plus the create secret from step 3 to
@@ -96,8 +97,8 @@ This is **one PHP file**. There is no database, no Composer, no build step.
 
 Run through this before pointing a real share at the server:
 
-- [ ] `config.php` is outside the web root, or protected by its own
-      `Require all denied` rule (verified by a direct HTTP request).
+- [ ] `config.php` sits one level above the web root and no copy exists
+      inside it (it is also in `.gitignore`; never commit it).
 - [ ] `data_dir` is outside the web root (preferred) or equally protected.
 - [ ] The server is reachable only over HTTPS (HSTS header is present in
       responses; confirm with `curl -I`).

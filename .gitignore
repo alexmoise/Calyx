@@ -1,3 +1,8 @@
 .locomotive
 .roo
 plans/
+config.php
+sync-server/config.php
+sync-server/*.bak
+*.swp
+*~

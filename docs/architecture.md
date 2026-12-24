@@ -8,7 +8,8 @@
 *   **Rendering:** Marked.js + highlight.js (Markdown parsing and code highlighting).
 *   **Security:** DOMPurify (Sanitization of marked output).
 *   **Icons:** Lucide (via CDN).
-*   **PDF Parsing:** PDF.js (via CDN) for client-side text extraction.
+*   **PDF Parsing:** PDF.js 3.11.174 (UMD build via CDN; last release exposing a global `pdfjsLib`) for client-side text extraction. The worker is SRI-verified and run from a blob URL.
+*   **Supply-chain hardening:** pinned versions + SRI on all CDN assets, and a CSP `<meta>` (inline script allowed by hash; refresh with `php tools/update-csp-hash.php` after editing the main script).
 
 ## 2. Storage Schema (IndexedDB / Dexie)
 Database name: **`Calyx`** (schema version 7).

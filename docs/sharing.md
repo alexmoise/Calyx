@@ -69,6 +69,7 @@ The server sees: share ID, public keys, batch sizes/timing, ciphertext. Never pl
 
 ## 4. Sync Engine (client)
 - **Capture:** single choke point in the data-access layer (`dbPut/dbAdd/dbPatch/dbDelete` + cascades): a record in a shared profile (cached `chatId → profileId → shareId` map) gets an `hlc` stamp and an op appended to `outbox`. Deletes → tombstone (owner only; member UI never offers deletes).
+- **Moving an existing chat into a shared profile** (owner only; members cannot assign chats to a shared profile): `setChatProfile` re-puts the chat's messages (in `createdAt` order, so HLC order matches written order), memories, files and images so they are captured and synced alongside the chat row.
 - **HLC:** `wall = max(now, last.wall)`, counter bump on tie, merged on receive.
 - **Push:** debounce 500 ms → drain outbox → batch (≤ 4 MB plaintext; an oversized single op is sent alone) → seal + sign → `POST batch` → delete from outbox on 2xx. Exponential backoff. Idempotent via per-device `seq`, which only advances after a confirmed post.
 - **Pull:** `GET batches?since=cursor` → verify device signature against the manifest → decrypt → **validate ops** → apply in global HLC order (incoming `hlc` > local → put; tombstone beats older puts) → advance cursor → `POST ack`. The manifest is re-fetched and verified every cycle.
@@ -129,7 +130,7 @@ sync-server/config.example.php   copy to config.php
 sync-server/README.md            install, config, hardening checklist
 ```
 - Data dir outside the webroot (`data_dir`); fallback inside the webroot with `Require all denied` + a random dir name (documented in the README).
-- `config.php`: `data_dir`, `create_secret_hash` (`password_hash`, Argon2id if available), limits, `allow_http_localhost=false`.
+- `config.php`: loaded only from `DOCUMENT_ROOT/../config.php` (one level above the webroot, git-ignored). Keys: `data_dir`, `create_secret_hash` (`password_hash`, Argon2id if available), limits, `allow_http_localhost=false`.
 
 ### 8.2 API
 | Method | Route | Auth | Purpose |

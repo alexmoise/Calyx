@@ -38,9 +38,11 @@ if (!extension_loaded('sodium')) {
     fatalBoot('The sodium extension is required.');
 }
 
-$configPath = __DIR__ . '/config.php';
-if (!is_file($configPath)) {
-    fatalBoot('config.php not found. Copy config.example.php to config.php and edit it.');
+// config.php lives one level ABOVE the web root (DOCUMENT_ROOT/../config.php), never inside it.
+$docRoot = realpath((string)($_SERVER['DOCUMENT_ROOT'] ?? ''));
+$configPath = $docRoot !== false ? dirname($docRoot) . DIRECTORY_SEPARATOR . 'config.php' : '';
+if ($configPath === '' || !is_file($configPath)) {
+    fatalBoot('config.php not found. Copy config.example.php to config.php one level above the web root.');
 }
 /** @var array<string,mixed> $cfg */
 $cfg = require $configPath;

@@ -2,9 +2,10 @@
 /**
  * Calyx Sync Mailbox — configuration.
  *
- * Copy this file to `config.php` and place it OUTSIDE the web root
- * (e.g. one directory above public_html). Point `data_dir` at a writable
- * directory that is also outside the web root.
+ * Copy this file to `config.php` and place it exactly one directory ABOVE
+ * the web root (DOCUMENT_ROOT/../config.php, e.g. next to public_html);
+ * index.php loads it from there and nowhere else. Point `data_dir` at a
+ * writable directory that is also outside the web root.
  *
  * Generate a create-secret hash with:
  *   php -r "echo password_hash('choose-a-strong-secret', PASSWORD_ARGON2ID ?? PASSWORD_DEFAULT), PHP_EOL;"

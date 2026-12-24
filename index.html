@@ -5,8 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>Calyx — AI Chat</title>
 
+<!-- CSP. The inline app script is allowed by hash: after ANY edit of it, run `php tools/update-csp-hash.php`
+     or the app will not start (CSP blocks the script). 'unsafe-eval' is required by Vue's in-browser template compiler. connect-src is open on purpose:
+     Local/LAN endpoints and the sync mailbox URL are user-configured. External scripts/styles carry
+     SRI hashes; keep versions pinned and regenerate hashes when bumping one. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-F+jsGRnB4BomoDHagnjciCDd6EqxwnX+aI0ecaUVc6A=' 'unsafe-eval' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; style-src 'unsafe-inline' https://cdnjs.cloudflare.com; img-src 'self' data: blob:; connect-src https: http:; worker-src blob:; base-uri 'none'; form-action 'none'; object-src 'none'">
+
 <!-- Tailwind CSS (Runtime) -->
-<script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.5/dist/index.global.js" integrity="sha384-t+qLIxS5zM/KF99/doWY+dxTsavdvgayaZt8A9ntLsUjEkiXzYl5M3Ij8zVFPL9j" crossorigin="anonymous"></script>
 <style type="text/tailwindcss">
   @custom-variant dark (&:where(.dark, .dark *));
   @custom-variant pointer-coarse {
@@ -24,23 +30,23 @@
 </style>
 
 <!-- Vue 3 (Global build, includes template compiler) -->
-<script src="https://cdn.jsdelivr.net/npm/vue@3.5.13/dist/vue.global.prod.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/vue@3.5.13/dist/vue.global.prod.js" integrity="sha384-W/1Fp/LgAYO/oTn9Gs+PbeWuMuq1eQCnUMPCeg8POmMYchhzxctjEqtbiCIxDOON" crossorigin="anonymous"></script>
 
 <!-- Dexie.js (IndexedDB wrapper) -->
-<script src="https://cdn.jsdelivr.net/npm/dexie@4.0.8/dist/dexie.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dexie@4.0.8/dist/dexie.js" integrity="sha384-Q33qYRzQi/t+maxzcFdKyZOJhODN/cEK20r3ThOV9VOTHk6e4OA8Z1v1lPWDO3aC" crossorigin="anonymous"></script>
 
 <!-- Markdown rendering + sanitization + code highlighting -->
-<script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/dompurify@3.1.6/dist/purify.min.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
-<link id="hljs-theme-light" rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" disabled>
-<link id="hljs-theme-dark" rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css">
+<script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js" integrity="sha384-/TQbtLCAerC3jgaim+N78RZSDYV7ryeoBCVqTuzRrFec2akfBkHS7ACQ3PQhvMVi" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/dompurify@3.1.6/dist/purify.min.js" integrity="sha384-+VfUPEb0PdtChMwmBcBmykRMDd+v6D/oFmB3rZM/puCMDYcIvF968OimRh4KQY9a" crossorigin="anonymous"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" integrity="sha384-F/bZzf7p3Joyp5psL90p/p89AZJsndkSoGwRpXcZhleCWhd8SnRuoYo4d0yirjJp" crossorigin="anonymous"></script>
+<link id="hljs-theme-light" rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github.min.css" integrity="sha384-eFTL69TLRZTkNfYZOLM+G04821K1qZao/4QLJbet1pP4tcF+fdXq/9CdqAbWRl/L" crossorigin="anonymous" disabled>
+<link id="hljs-theme-dark" rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css" integrity="sha384-wH75j6z1lH97ZOpMOInqhgKzFkAInZPPSPlZpYKYTOqsaizPvhQZmAtLcPKXpLyH" crossorigin="anonymous">
 
 <!-- Icons -->
-<script src="https://cdn.jsdelivr.net/npm/lucide@0.462.0/dist/umd/lucide.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/lucide@0.462.0/dist/umd/lucide.js" integrity="sha384-WBRt9V/J/erVtkEuP91HUFRv9MvHzFiFOp4/zTDp4xkcMG7aOeIv2asTV4yxFLWa" crossorigin="anonymous"></script>
 
-<!-- PDF parsing (Phase 1: chat-level document ingestion) -->
-<script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@4.0.379/legacy/build/pdf.min.js"></script>
+<!-- PDF parsing (pdf.js 3.x: last release with a UMD build / global pdfjsLib; worker is SRI-verified in ensurePdfWorker) -->
+<script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/legacy/build/pdf.min.js" integrity="sha384-OemFRmhjDZwhIKuUld0HJozkF2YErsgDaCL41trxGQZt4/WgnopJQqQl2DvDZ07Z" crossorigin="anonymous"></script>
 
 <style>
   /* Native form controls (select dropdowns, scrollbars) follow theme */
@@ -1729,14 +1735,14 @@ async function* streamAnthropic(msgs, target, systemBlocks, meta, extraBody) {
 // sysParts: pre-shaped Gemini systemInstruction.parts array or null/empty.
 async function* streamGemini(msgs, target, sysParts, meta, extraBody) {
   const modelId = target.model.startsWith('models/') ? target.model : `models/${target.model}`;
-  const url = `https://generativelanguage.googleapis.com/v1beta/${modelId}:streamGenerateContent?key=${target.apiKey}&alt=sse`;
+  const url = `https://generativelanguage.googleapis.com/v1beta/${modelId}:streamGenerateContent?alt=sse`;
   const contents = msgs.map(toGeminiContent);
   const body = { contents, generationConfig: { maxOutputTokens: target.maxOutputTokens || DEFAULT_MAX_OUTPUT_TOKENS } };
   if (sysParts && sysParts.length) body.systemInstruction = { parts: sysParts };
   if (extraBody) mergeParams(body, extraBody);
   const res = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': target.apiKey },
     body: JSON.stringify(body)
   });
   if (!res.ok) throw new Error(`Gemini ${res.status}: ${await res.text()}`);
@@ -1848,8 +1854,22 @@ async function normalizeImage(file) {
   return { mimeType: blob.type, data, width: w, height: h };
 }
 
+// pdf.js worker: fetched with SRI (fetch rejects on hash mismatch) and started from a
+// blob URL, since cross-origin workers cannot carry an integrity attribute. Loaded lazily.
+const PDF_WORKER_URL = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/legacy/build/pdf.worker.min.js';
+const PDF_WORKER_SRI = 'sha384-sS8B4COeBqzQV9DaPpp5cbpF+xz2jPcFbN3L8FL3/dx0RMC6WLUwTUOFm0iFb1lw';
+let pdfWorkerReady = null;
+function ensurePdfWorker() {
+  return pdfWorkerReady ??= (async () => {
+    const res = await fetch(PDF_WORKER_URL, { integrity: PDF_WORKER_SRI, mode: 'cors' });
+    if (!res.ok) throw new Error('PDF worker download failed');
+    pdfjsLib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([await res.arrayBuffer()], { type: 'text/javascript' }));
+  })().catch(err => { pdfWorkerReady = null; throw err; });
+}
+
 async function extractPdfText(file, pageLimit, sizeLimitMB) {
   if (file.size > sizeLimitMB * 1024 * 1024) throw new Error(`PDF exceeds ${sizeLimitMB} MB limit`);
+  await ensurePdfWorker();
   const arrayBuffer = await file.arrayBuffer();
   const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
   const pages = Math.min(pdf.numPages, pageLimit);
@@ -5313,6 +5333,14 @@ const app = createApp({
 
     async function setChatProfile(chat, profileId) {
       await dbPatch('chats', chat.id, { profileId, updatedAt: Date.now() });
+      // Existing child records predate the share link, so capture never queued them.
+      // Re-put them (fresh hlc; messages in createdAt order to keep their relative order) so they sync.
+      if (await resolveProfileShareId(profileId)) {
+        for (const [table, sortField] of [['messages', 'createdAt'], ['memories'], ['files'], ['images']]) {
+          const rows = await dbWhereEquals(table, 'chatId', chat.id, sortField);
+          if (rows.length) await dbBulkPut(table, rows);
+        }
+      }
       await refreshChats();
     }
 
@@ -6162,9 +6190,6 @@ const app = createApp({
 
     onMounted(async () => {
       await loadPreUnlockTheme();
-      if (typeof pdfjsLib !== 'undefined') {
-        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@4.0.379/legacy/build/pdf.worker.min.js';
-      }
       ['mousedown', 'keydown', 'touchstart', 'scroll'].forEach(evt => window.addEventListener(evt, resetIdleTimer, { passive: true }));
       detectEd25519Support().then(supported => { identitySupported.value = supported; });
       if (!identityForm.deviceName) identityForm.deviceName = guessDeviceName();
