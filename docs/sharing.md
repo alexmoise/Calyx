@@ -65,7 +65,7 @@ The server sees: share ID, public keys, batch sizes/timing, ciphertext. Never pl
   - `chats`, `messages`, `memories`, `files`, `images`: `authorMemberId` (encrypted); `messages` also `authorDeviceId`, `aiRequested` (user turns; false = Add to chat), `model` (assistant turns).
   - `messages`: local-only `syncedAt` (late-block divider; stripped before outbound).
   - `profiles`: `shareId` (plaintext, nullable).
-- Sync table scope: `profiles`, `chats`, `messages`, `memories`, `files`, `images`, `tombstones`. **Not** `digests`, `segments`, `settings`, `agents`, `chatAgents` (agent choice is per device; only `messages.agentName` syncs, as a display badge).
+- Sync table scope: `profiles`, `chats`, `messages`, `memories`, `files`, `images`, `tombstones`. **Not** `digests`, `segments`, `settings`, `agents`, `chatAgents` (model choice is per device; only `messages.agentName` syncs, as a display badge).
 
 ## 4. Sync Engine (client)
 - **Capture:** single choke point in the data-access layer (`dbPut/dbAdd/dbPatch/dbDelete` + cascades): a record in a shared profile (cached `chatId → profileId → shareId` map) gets an `hlc` stamp and an op appended to `outbox`. Deletes → tombstone (owner only; member UI never offers deletes).

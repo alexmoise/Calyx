@@ -32,10 +32,10 @@ Database name: **`Calyx`** (schema version 6).
     *   **`outbox`** (`id`, `shareId`, `createdAt`) — captured, not-yet-pushed ops. Local-only.
     *   **`tombstones`** (`id` = `table:recordId`, `shareId`, `hlc`) — owner-only deletes of shared-profile records. Synced and exported.
 *   **Shared-profile fields:** `profiles.shareId` (indexed, plaintext, nullable); `hlc` (plaintext, `wallMs:counter:deviceId`) on every synced table (`profiles`, `chats`, `messages`, `memories`, `files`, `images`); `authorMemberId` on shared-profile records; `messages.authorDeviceId`, `aiRequested` (user turns; `false` = "Add to chat"), `model` (assistant turns); local-only `messages.syncedAt` (late-block marker, never synced).
-*   **Agent tables** (see §3.1):
+*   **Saved-model tables** (see §3.1):
     *   **`agents`** (`id`, `updatedAt`) — `{ name, provider, endpointId?, model, params, createdAt, updatedAt }`. `provider` is a `PROVIDERS` id, `endpointId` only for `local`, `params` a raw JSON string (a plain object, possibly empty) parsed on each send. Encrypted, exported in backups, **not** synced (not in `SYNCED_TABLES`) and not local-only (not in `LOCAL_ONLY_TABLES`).
-    *   **`chatAgents`** (`id` = chatId, `updatedAt`) — `{ agentId }` (`null` = explicit Default). The per-chat agent choice on this device. Encrypted, exported, never synced; deleted with its chat.
-*   **Agent fields:** `messages.agentName` (assistant turns — send-time snapshot of the agent name, `"Default"` when the default or a fallback was used; syncs with the message); `settings.lastAgentId` (agent given to new chats).
+    *   **`chatAgents`** (`id` = chatId, `updatedAt`) — `{ agentId }` (`null` = explicit Default). The per-chat model choice on this device. Encrypted, exported, never synced; deleted with its chat.
+*   **Saved-model fields:** `messages.agentName` (assistant turns — send-time snapshot of the saved model name, `"Default"` when the default or a fallback was used; syncs with the message); `settings.lastAgentId` (saved model given to new chats). Internal identifiers keep the legacy `agent` naming; the UI calls these "Models".
 *   **`settings`**: Key-value pairs (`{ key, value, updatedAt }`).
     *   `systemPrompt` (Global — layered after the fixed built-in protocol block, before any profile persona prompt; see §7.4)
     *   `openaiApiKey`, `anthropicApiKey`, `geminiApiKey`, `openrouterApiKey` — **secret**, see §8.1
@@ -65,13 +65,13 @@ A unified class/functions to handle API communication, supporting **streaming** 
 *   **Local/LAN endpoints:** `normalizeBaseUrl` accepts `http:`/`https:` only and drops credentials, query, hash and trailing slashes. Plain `http://` is allowed (typical for LAN servers) and is **not encrypted in transit** — prompts and any endpoint key are visible to the local network. OpenRouter relays requests to the upstream model provider, so it is not a direct-to-model path.
 *   **Anthropic Adapter:** Uses `fetch` to Anthropic's Messages API. Injects `anthropic-dangerous-direct-browser-access: "true"`. Default model: `claude-sonnet-5`.
 *   **Gemini Adapter:** Uses `fetch` to Google's REST endpoints. Default model: `gemini-3.1-pro-preview` (or `models/gemini-3.1-pro-preview`).
-*   Adapters read model and key from the resolved `target`; request bodies are unchanged (except for agent `params`, §3.1). Thinking/reasoning text is ignored. Assistant messages record `target.model` in `messages.model`.
+*   Adapters read model and key from the resolved `target`; request bodies are unchanged (except for saved-model `params`, §3.1). Thinking/reasoning text is ignored. Assistant messages record `target.model` in `messages.model`.
 
-### 3.1 Agents
-An **agent** bundles provider, (local endpoint,) model and raw JSON `params`. Managed in Settings → Agents; chosen per chat via the picker next to the send button ("Default" + all agents).
-*   **Resolution** (`agentResolution` / `resolveSend` in `index.html`): `chatAgents` row with an existing agent → that agent. Row with `agentId` pointing at a missing agent, or a shared-profile chat (`profile.shareId` set) with no row → **Default as a stand-in (fallback)**: the picker shows an amber border and warning icon with a tooltip giving the reason (agent deleted / no agent selected on this device for a shared chat). Otherwise (no row in a non-shared chat, or an explicit `agentId: null` row) → plain Default (`selectedProvider`/`selectedModel`/`selectedEndpointId`).
-*   **Picker:** changing it upserts the chat's `chatAgents` row and sets `settings.lastAgentId`. A new chat (or branch session) gets a row from `lastAgentId` if that agent still exists.
-*   **Params:** `mergeParams(body, params)` deep-merges into the provider request body for **main chat sends only** (never utility calls). Plain objects merge recursively; arrays and scalars replace; agent values win. Top-level `model`, `messages`, `stream`, `system`, `contents`, `systemInstruction` are skipped; `__proto__`, `constructor`, `prototype` are skipped at every depth. On save, `JSON.parse` must yield a plain object (empty allowed), otherwise an inline error is shown.
+### 3.1 Models
+A saved **model** (stored in the `agents` table) bundles provider, (local endpoint,) model and raw JSON `params`. Managed in Settings → Models; chosen per chat via the picker next to the send button ("Default" + all saved models).
+*   **Resolution** (`agentResolution` / `resolveSend` in `index.html`): `chatAgents` row with an existing saved model → that model. Row with `agentId` pointing at a missing model, or a shared-profile chat (`profile.shareId` set) with no row → **Default as a stand-in (fallback)**: the picker shows an amber border and warning icon with a tooltip giving the reason (model deleted / no model selected on this device for a shared chat). Otherwise (no row in a non-shared chat, or an explicit `agentId: null` row) → plain Default (`selectedProvider`/`selectedModel`/`selectedEndpointId`).
+*   **Picker:** changing it upserts the chat's `chatAgents` row and sets `settings.lastAgentId`. A new chat (or branch session) gets a row from `lastAgentId` if that saved model still exists.
+*   **Params:** `mergeParams(body, params)` deep-merges into the provider request body for **main chat sends only** (never utility calls). Plain objects merge recursively; arrays and scalars replace; saved-model values win. Top-level `model`, `messages`, `stream`, `system`, `contents`, `systemInstruction` are skipped; `__proto__`, `constructor`, `prototype` are skipped at every depth. On save, `JSON.parse` must yield a plain object (empty allowed), otherwise an inline error is shown.
 *   **Badge:** assistant bubbles show `agentName · model`; older messages without `agentName` show the model only.
 *   **Sync/backup:** `agents` and `chatAgents` are included in backups but never captured into the shared-profile `outbox`; only `messages.agentName` travels with the message.
 
@@ -89,9 +89,9 @@ An **agent** bundles provider, (local endpoint,) model and raw JSON `params`. Ma
 *   **Chat View (Center):**
     *   **Header:** Editable chat title, session-number badge (within its profile), profile assign/un-assign dropdown, "Compact now", "Memories" panel toggle, pin toggle.
     *   **Message Stream:** Scrollable area. Auto-scrolls during streaming. Markdown rendered, sanitized, code highlighted with "Copy Code" buttons. A divider marks turns folded into a compaction segment (expandable to view the summary). Assistant messages carry dismissible chips for any memory saved from that reply.
-    *   **Input Area:** Auto-resizing textarea, paperclip icon for uploads, file preview thumbnails, agent picker (§3.1), send button.
+    *   **Input Area:** Auto-resizing textarea, paperclip icon for uploads, file preview thumbnails, model picker (§3.1), send button.
 *   **Memory Panel (Right, toggleable):** Tabs for "This session" (editable/pinnable/deletable, manual-add form) and "Profile" (read-only live pool, out-of-context items greyed). Inline panel at ≥1280px, overlay below.
-*   **Modals:** Settings window (sectioned: General, Providers & Models, Agents, Memory & Context, Documents & Output, Security, My Identity; full-screen below 1024px), Profile editor (name, persona prompt, sharing, delete with optional cascade).
+*   **Modals:** Settings window (sectioned: General, Providers, Models, Memory & Context, Documents & Output, Security, My Identity; full-screen below 1024px), Profile editor (name, persona prompt, sharing, delete with optional cascade).
 *   **Responsive rules:** desktop (≥1280px) layout is the reference; touch sizing uses `pointer: coarse` (input-type based, never width-based), safe-area insets are honored, form controls use ≥16px font on touch devices to prevent iOS zoom.
 
 ## 6. Data Portability

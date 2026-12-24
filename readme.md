@@ -26,7 +26,7 @@ Calyx sits between them: **a desktop-grade interface delivered as one self-conta
 | **Install** | Backend, database, containers | Double-click `index.html` |
 | **Your data** | On the vendor's or host's servers | Encrypted in your browser (IndexedDB) |
 | **Long-term context** | Manual copy/paste or one flat "memory" list | Per-profile memories, session digests, rolling compaction — automatic |
-| **Models** | One vendor, or a fixed list | Any of 5 provider types; per-agent model and raw JSON parameters |
+| **Models** | One vendor, or a fixed list | Any of 5 provider types; saved models with raw JSON parameters |
 | **Collaboration** | Shared accounts or screenshots | Share a whole profile, end-to-end encrypted; collaborators can either just contribute to chat context, or send to AI the latest contributions |
 | **Offline / private** | Rarely | Local/LAN models; your own keys; no telemetry |
 
@@ -51,7 +51,7 @@ Calyx sits between them: **a desktop-grade interface delivered as one self-conta
 | **Memory** | A durable fact the assistant notices during a chat (decision, goal, preference, event…), stored with the date it was learned. |
 | **Digest** | A short, incrementally-updated summary of a session, used when other sessions in the profile need context. |
 | **Compaction** | Older turns are folded into frozen summaries (segments) so long chats stay within the context budget. Original messages are never deleted. |
-| **Agent** | A saved combination of **provider + model (+ local endpoint) + raw JSON parameters**. Switch agents mid-conversation. |
+| **Model** | A saved combination of **provider + model (+ local endpoint) + raw JSON parameters**. Switch models mid-conversation. |
 | **Shared profile** | A profile synced between devices or people via a self-hosted mailbox. |
 
 **How it works, in three steps:**
@@ -76,9 +76,9 @@ Because every fact is paired with the date it was learned, the assistant can tel
 
 **Scenarios that combine the pillars:**
 
-* **Sensitive work, fully private.** Point an agent at a local model (LM Studio or Ollama) and keep therapy, legal, or medical conversations on your own hardware. Add a password and encrypted backups for protection at rest.
+* **Sensitive work, fully private.** Point a saved model at a local endpoint (LM Studio or Ollama) and keep therapy, legal, or medical conversations on your own hardware. Add a password and encrypted backups for protection at rest.
 * **A team working one case.** Share a client or case profile with colleagues. Everyone sees the same chats, memories, and files; the AI sees who said what.
-* **Right model for the job.** Save one agent for fast drafting, another for deep reasoning with custom parameters, and a third on a local model — then switch between them in the same conversation.
+* **Right model for the job.** Save one model for fast drafting, another for deep reasoning with custom parameters, and a third on a local endpoint — then switch between them in the same conversation.
 
 ---
 
@@ -86,11 +86,11 @@ Because every fact is paired with the date it was learned, the assistant can tel
 
 1. **Download** — Save [`index.html`](index.html) to your machine (clone the repo or download the raw file).
 2. **Open** — Double-click `index.html`, or open it in any modern browser (Chrome, Edge, Firefox, Safari).
-3. **Add a provider** — Click **Settings → Providers & Models**:
+3. **Add a provider** — Click **Settings → Providers**:
    * **Cloud:** paste an API key for OpenAI, Anthropic, Gemini, and/or OpenRouter.
    * **Local / LAN:** add an endpoint (base URL, optional key) for LM Studio, Ollama, or any OpenAI-compatible server on localhost or your LAN. The server must allow browser requests (LM Studio: enable CORS; Ollama: set `OLLAMA_ORIGINS`).
 4. **Set the default provider & model** — Pick the default provider (and endpoint, for Local) and enter the model name.
-5. **(Optional) Create agents** — In **Settings → Agents**, save named combinations of provider, model, and raw JSON parameters (e.g. `{"temperature": 0.7}`). Pick one next to the send button.
+5. **(Optional) Create models** — In **Settings → Models**, save named combinations of provider, model, and raw JSON parameters (e.g. `{"temperature": 0.7}`). Pick one next to the send button.
 6. **(Optional) Set a system prompt** — A global prompt steers the assistant across chats; profiles add their own persona on top.
 7. **Start chatting** — Close Settings, type a message, and press `Enter`.
 
@@ -100,10 +100,10 @@ On first launch you can set a password (recommended) or continue without one; ei
 
 ## 5. Available Now
 
-### Providers & Agents
+### Providers & Models
 * **Providers:** OpenAI, Anthropic, Gemini (native browser streaming), **OpenRouter**, and **Local / LAN endpoints** — multiple named endpoints with optional keys, via the OpenAI-compatible Chat Completions adapter. See the provider registry in [`docs/architecture.md`](docs/architecture.md) §3.
-* **Agents:** Save a name, provider, model (and local endpoint), and a **raw JSON parameters object** (e.g. `temperature`, `top_p`, `effort`). Parameters are deep-merged into the request body, so agents keep working as providers add or retire parameters. See [`docs/architecture.md`](docs/architecture.md) §3.1.
-* **Agent-driven chats:** New chats start on the last-used agent. Switch agents mid-conversation; the new agent inherits the full history, and each reply shows an `agent · model` badge.
+* **Models:** Save a name, provider, model (and local endpoint), and a **raw JSON parameters object** (e.g. `temperature`, `top_p`, `effort`). Parameters are deep-merged into the request body, so saved models keep working as providers add or retire parameters. See [`docs/architecture.md`](docs/architecture.md) §3.1.
+* **Per-chat model choice:** New chats start on the last-used model. Switch models mid-conversation; the new model inherits the full history, and each reply shows a `name · model` badge.
 * **Utility model:** Choose a separate provider/model for summaries and digests.
 * **Streaming:** Real-time Server-Sent Events with a live assistant bubble and thinking indicator.
 * **Prompt caching:** Chat documents and stable context blocks are ordered for provider-side caching (explicit `cache_control` for Anthropic; automatic prefix caching for OpenAI and Gemini).
@@ -158,7 +158,7 @@ Planned features, grouped by theme (not in priority order). Everything not liste
 
 ### Conversation Control
 * **Chat Forking:** Branch a new thread from any historical message, preserving context up to that point.
-* **Message Editing & Regeneration:** Edit a previous user prompt, or regenerate a reply using a different agent, without deleting earlier attempts. Alternatives are browsable in a carousel ("Turn 1 of N").
+* **Message Editing & Regeneration:** Edit a previous user prompt, or regenerate a reply using a different model, without deleting earlier attempts. Alternatives are browsable in a carousel ("Turn 1 of N").
 
 ### Discovery & Output
 * **Full-Text Search:** Extend search from chat titles to message bodies.
@@ -179,7 +179,7 @@ Planned features, grouped by theme (not in priority order). Everything not liste
 These rules are non-negotiable for all future development and must be enforced in every change.
 
 * **Export/Import Parity:** The backup pipeline iterates all Dexie tables generically — any new table or field is included automatically with no code change required. The only permitted exclusions are secret-shaped fields (API keys, tokens, passwords, authorization headers), stripped on export and ignored on import by a central pattern-based registry, and the `LOCAL_ONLY_TABLES` registry in `index.html` (`vault`, `identity`, `syncState`, `outbox` — device-local keys, keyring, and transport state with no portable meaning), which never leave the device (see [`docs/architecture.md`](docs/architecture.md) §8.1, §8.4). No non-secret setting may exist that cannot round-trip through a backup file.
-* **Remote Sync Coverage:** Every record of a shared profile (except derived digests/segments) is included in its sync payload, with one exception: the per-device agent tables `agents` and `chatAgents` (a device's agent definitions and per-chat agent choice) are exported in backups but never synced; only `messages.agentName` travels with a message. Global settings, secrets, `vault` and local-only tables are never synced.
+* **Remote Sync Coverage:** Every record of a shared profile (except derived digests/segments) is included in its sync payload, with one exception: the per-device tables `agents` and `chatAgents` (a device's saved model definitions and per-chat model choice) are exported in backups but never synced; only `messages.agentName` travels with a message. Global settings, secrets, `vault` and local-only tables are never synced.
 * **Minimal HTML Footprint:** `index.html` must remain as small as possible. Heavy libraries, renderers, and optional features must be loaded dynamically from CDNs at runtime — never bundled inline.
 * **Pinned CDN Versions:** All CDN dependencies must reference a specific, immutable version (e.g., `@1.2.3`). Unpinned or `@latest` references are prohibited to prevent upstream breaking changes.
 * **Offline Resilience:** Core functionality must remain operational without network access. CDN-loaded assets must degrade gracefully or be cached; the user must never be left with a broken interface due to a failed CDN fetch.
@@ -195,7 +195,7 @@ These rules are non-negotiable for all future development and must be enforced i
 
 | Document | Contents |
 |---|---|
-| [`docs/architecture.md`](docs/architecture.md) | Tech stack, storage schema, provider layer and agents, context assembly, backups |
+| [`docs/architecture.md`](docs/architecture.md) | Tech stack, storage schema, provider layer and saved models, context assembly, backups |
 | [`docs/encryption.md`](docs/encryption.md) | Key hierarchy, record envelope, encrypted backup format |
 | [`docs/sharing.md`](docs/sharing.md) | Shared-profile design: keys, sync engine, roles, mailbox API |
 | [`sync-server/README.md`](sync-server/README.md) | Installing and hardening the self-hosted PHP mailbox |

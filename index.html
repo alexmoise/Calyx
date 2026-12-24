@@ -380,7 +380,7 @@
           <div class="shrink-0 flex items-center gap-1">
             <icon v-if="agentResolution.fallback" name="TriangleAlert" :size="14" :title="agentResolution.fallback" class="text-amber-500"></icon>
             <select :value="agentResolution.agent?.id || ''" @change="setChatAgent($event.target.value)" :disabled="!currentChat || streaming"
-              :title="agentResolution.fallback || 'Agent'" aria-label="Agent"
+              :title="agentResolution.fallback || 'Model'" aria-label="Model"
               class="max-w-28 sm:max-w-40 h-8 rounded-lg border bg-transparent px-1.5 text-xs disabled:opacity-40 pointer-coarse:tap-target"
               :class="agentResolution.fallback ? 'border-amber-500 text-amber-600 dark:text-amber-400' : 'border-slate-300 dark:border-slate-700 text-slate-500 dark:text-slate-300'">
               <option value="">Default</option>
@@ -877,21 +877,21 @@
                   <div class="font-medium truncate">{{ a.name }}</div>
                   <div class="text-xs text-slate-400 truncate">{{ providers.find(p => p.id === a.provider)?.label || a.provider }} · {{ a.model }}</div>
                 </div>
-                <button @click="editAgent(a)" title="Edit agent" class="shrink-0 w-8 h-8 flex items-center justify-center rounded-lg text-slate-400 hover:text-indigo-500 hover:bg-slate-100 dark:hover:bg-slate-800">
+                <button @click="editAgent(a)" title="Edit model" class="shrink-0 w-8 h-8 flex items-center justify-center rounded-lg text-slate-400 hover:text-indigo-500 hover:bg-slate-100 dark:hover:bg-slate-800">
                   <icon name="Pencil" :size="15"></icon>
                 </button>
-                <button @click="removeAgent(a)" title="Delete agent" class="shrink-0 w-8 h-8 flex items-center justify-center rounded-lg text-slate-400 hover:text-red-500 hover:bg-slate-100 dark:hover:bg-slate-800">
+                <button @click="removeAgent(a)" title="Delete model" class="shrink-0 w-8 h-8 flex items-center justify-center rounded-lg text-slate-400 hover:text-red-500 hover:bg-slate-100 dark:hover:bg-slate-800">
                   <icon name="Trash2" :size="15"></icon>
                 </button>
               </div>
-              <p v-if="!agents.length && !agentDraft" class="text-xs text-slate-400">No agents yet. "Default" uses the provider and model from Providers &amp; Models.</p>
+              <p v-if="!agents.length && !agentDraft" class="text-xs text-slate-400">No models yet. "Default" uses the provider and model from Providers.</p>
               <button v-if="!agentDraft" @click="newAgent" class="self-start flex items-center gap-1 text-xs px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800">
-                <icon name="Plus" :size="13"></icon> Add agent
+                <icon name="Plus" :size="13"></icon> Add model
               </button>
             </div>
 
             <form v-if="agentDraft" @submit.prevent="submitAgent" class="flex flex-col gap-2 rounded-lg border border-slate-300 dark:border-slate-700 p-3">
-              <label class="block font-medium">{{ agentDraft.id ? 'Edit agent' : 'New agent' }}</label>
+              <label class="block font-medium">{{ agentDraft.id ? 'Edit model' : 'New model' }}</label>
               <input type="text" v-model="agentDraft.name" placeholder="Name"
                 class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5">
               <select v-model="agentDraft.provider" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5">
@@ -907,7 +907,7 @@
               <div>
                 <textarea v-model="agentDraft.params" rows="6" spellcheck="false" placeholder='{"temperature": 0.7}'
                   class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5 font-mono text-xs"></textarea>
-                <p class="text-xs text-slate-400 mt-1">Raw JSON object merged into the request body (agent values win). <code>model</code>, <code>messages</code>, <code>stream</code>, <code>system</code>, <code>contents</code>, <code>systemInstruction</code> are ignored. Not applied to the utility model.</p>
+                <p class="text-xs text-slate-400 mt-1">Raw JSON object merged into the request body (these values win). <code>model</code>, <code>messages</code>, <code>stream</code>, <code>system</code>, <code>contents</code>, <code>systemInstruction</code> are ignored. Not applied to the utility model.</p>
               </div>
               <p v-if="agentError" class="text-xs text-red-500">{{ agentError }}</p>
               <div class="flex gap-2">
@@ -4335,8 +4335,8 @@ const SettingsModal = {
     const memoryCategories = MEMORY_CATEGORIES;
     const sections = [
       { id: 'general', label: 'General' },
-      { id: 'providers', label: 'Providers & Models' },
-      { id: 'agents', label: 'Agents' },
+      { id: 'providers', label: 'Providers' },
+      { id: 'agents', label: 'Models' },
       { id: 'memory', label: 'Memory & Context' },
       { id: 'documents', label: 'Documents & Output' },
       { id: 'security', label: 'Security' },
@@ -4360,7 +4360,7 @@ const SettingsModal = {
       catch (err) { agentError.value = err.message; }
     }
     async function removeAgent(a) {
-      if (!confirm(`Delete agent "${a.name}"? Chats using it fall back to Default.`)) return;
+      if (!confirm(`Delete model "${a.name}"? Chats using it fall back to Default.`)) return;
       await deleteAgent(a.id);
       if (agentDraft.value?.id === a.id) agentDraft.value = null;
     }
@@ -4628,9 +4628,9 @@ const app = createApp({
       const row = chatAgentRow.value;
       if (row?.agentId) {
         const agent = agents.value.find(a => a.id === row.agentId);
-        return agent ? { agent } : { fallback: 'Agent deleted; using Default' };
+        return agent ? { agent } : { fallback: 'Model deleted; using Default' };
       }
-      if (!row && isSharedChat.value) return { fallback: 'No agent selected on this device for a shared chat; using Default' };
+      if (!row && isSharedChat.value) return { fallback: 'No model selected on this device for a shared chat; using Default' };
       return {};
     });
 
