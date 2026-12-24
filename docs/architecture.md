@@ -11,7 +11,7 @@
 *   **PDF Parsing:** PDF.js (via CDN) for client-side text extraction.
 
 ## 2. Storage Schema (IndexedDB / Dexie)
-Database name: **`Calyx`** (schema version 6).
+Database name: **`Calyx`** (schema version 7).
 
 **Encryption at rest:** Every table except `vault` stores records as an envelope — a small set of plaintext index fields (needed for Dexie `where()` queries) plus one encrypted blob (`enc: { v, kid, iv, ct }`, AES-GCM-256) holding everything else. See [`encryption.md`](encryption.md) for the key hierarchy and backup format. The **`vault`** table (`key` primary key, single row `'keyring'`) holds the keyring — wrapped master-secret slots (password/recovery/device) — and is never included in export/import or sync (see `LOCAL_ONLY_TABLES`, §8.4).
 
@@ -21,6 +21,7 @@ Database name: **`Calyx`** (schema version 6).
 *   **`chats`**: `id`, `title`, `createdAt`, `updatedAt`, `isPinned`, `profileId` (indexed, nullable — `null` = unassigned/standalone chat).
 *   **`messages`**: `id`, `chatId` (indexed), `role` (user/assistant), `content`, `createdAt`, `updatedAt`, `attachments` (array of objects: `{ type, name }` for documents, `{ type: 'image', name, imageId }` for images — the image data itself lives in the `images` table), `memoryIds` (array, assistant messages only — memories extracted from that specific reply), `sessionProposal` (object, assistant messages only, optional — `{ title, purpose, status: 'pending'|'created'|'dismissed', chatId }`, see §7.8).
 *   **`files`**: `id`, `chatId` (indexed), `name`, `type` (`text`/`pdf`), `hash` (indexed, keyed HMAC of normalized text, used for dedup), `text`, `tokens` (estimated), `createdAt`, `updatedAt`. Chat-scoped document attachments, decoupled from individual messages so they persist across every turn.
+*   **`profileFiles`**: `id`, `profileId` (indexed), `name`, `type` (`text`/`pdf`), `hash` (indexed, keyed HMAC of normalized text, dedup within the profile), `text`, `tokens` (estimated), `createdAt`, `updatedAt`. Profile-scoped document attachments sent in every chat assigned to the profile (§4, §7.4). Managed from the Profile editor; the chat `files` table is untouched. Deleted with the profile, whether or not its chats are kept.
 *   **`memories`**: `id`, `chatId` (indexed — ownership, not a FK to the active chat context), `category` (`trait`/`value`/`goal`/`event`/`person`/`decision`/`agreement`/`preference`/`pattern`/`state`/`other`), `content`, `when` (nullable — the period the fact *refers to*, e.g. "childhood", distinct from `createdAt`), `source` (`model`/`user`/`manual`), `pinned` (bool, indexed), `sourceMessageId`, `createdAt`, `updatedAt`. See §7 for how these compose into profile-level context.
 *   **`segments`**: `id`, `chatId` (indexed), `content` (dense structured summary), `fromMessageId`, `toMessageId`, `fromAt`, `toAt` (indexed), `tokens` (estimated), `createdAt`, `updatedAt`. Frozen summaries of compacted raw turns — see §7.6.
 *   **`digests`**: `id` (= `chatId`), `chatId`, `content` (150–300 token incremental summary of the whole session), `coversUntilAt` (last message timestamp folded in), `createdAt`, `updatedAt`.
@@ -31,7 +32,7 @@ Database name: **`Calyx`** (schema version 6).
     *   **`syncState`** (`shareId`) — per-share cursor, device seq, per-device `lastDeviceSeqSeen`, `seqGapWarning`, last error. Local-only.
     *   **`outbox`** (`id`, `shareId`, `createdAt`) — captured, not-yet-pushed ops. Local-only.
     *   **`tombstones`** (`id` = `table:recordId`, `shareId`, `hlc`) — owner-only deletes of shared-profile records. Synced and exported.
-*   **Shared-profile fields:** `profiles.shareId` (indexed, plaintext, nullable); `hlc` (plaintext, `wallMs:counter:deviceId`) on every synced table (`profiles`, `chats`, `messages`, `memories`, `files`, `images`); `authorMemberId` on shared-profile records; `messages.authorDeviceId`, `aiRequested` (user turns; `false` = "Add to chat"), `model` (assistant turns); local-only `messages.syncedAt` (late-block marker, never synced).
+*   **Shared-profile fields:** `profiles.shareId` (indexed, plaintext, nullable); `hlc` (plaintext, `wallMs:counter:deviceId`) on every synced table (`profiles`, `chats`, `messages`, `memories`, `files`, `images`, `profileFiles`); `authorMemberId` on shared-profile records; `messages.authorDeviceId`, `aiRequested` (user turns; `false` = "Add to chat"), `model` (assistant turns); local-only `messages.syncedAt` (late-block marker, never synced).
 *   **Saved-model tables** (see §3.1):
     *   **`agents`** (`id`, `updatedAt`) — `{ name, provider, endpointId?, model, params, createdAt, updatedAt }`. `provider` is a `PROVIDERS` id, `endpointId` only for `local`, `params` a raw JSON string (a plain object, possibly empty) parsed on each send. Encrypted, exported in backups, **not** synced (not in `SYNCED_TABLES`) and not local-only (not in `LOCAL_ONLY_TABLES`).
     *   **`chatAgents`** (`id` = chatId, `updatedAt`) — `{ agentId }` (`null` = explicit Default). The per-chat model choice on this device. Encrypted, exported, never synced; deleted with its chat.
@@ -78,6 +79,7 @@ A saved **model** (stored in the `agents` table) bundles provider, (local endpoi
 ## 4. Multi-modal Processing Pipeline
 *   **Images:** Decoded via `createImageBitmap` (applies EXIF orientation, strips metadata), downscaled on canvas to a max 1568px longest side, and re-encoded to WebP (quality 0.85) — falling back to PNG (if the source had transparency) or JPEG when the browser's canvas can't encode WebP (e.g. Safari). Animated GIFs are reduced to their first frame; formats the browser cannot decode (e.g. HEIC on Chrome/Firefox) are rejected with a toast. The normalized base64 result is persisted in the `images` table (`normalizeImage` in `index.html`), referenced from the message via `attachments[].imageId`, and rendered as a thumbnail in both the input tray and the message bubble. Sent to the model API as an `images` array on every user turn still within the raw (uncompacted) context window (§7.6); turns folded into a compaction segment are replaced with an `[image: name]` text placeholder. Each image adds ~1600 tokens to the context estimate. Each provider adapter maps this neutral shape to its own wire format (`toOpenAIMessage`/`toAnthropicMessage`/`toGeminiContent`).
 *   **Documents (TXT/MD/PDF):** Extracted via `FileReader`/`pdf.js`, normalized (CRLF→LF, trailing-space strip, blank-line collapse), hashed for chat-scoped deduplication, and stored in the `files` table — decoupled from any single message.
+*   **Profile documents:** `profileFiles` rows use the same extraction/normalization/hash pipeline, added from the Profile editor. They render as a `<profile_documents>` block (same `<document>` shape) placed immediately before the chat `<documents>` block; on Anthropic both share one `cache_control` block. A chat upload whose `hash` matches an existing profile file is skipped as a duplicate. Chat view shows profile files as read-only dashed chips. The `docTokenWarn` toast and compaction estimate count profile and chat documents together.
 *   **Context Assembly:** On each turn, all chat `files` are rendered into a single `<documents><document index="n" name="...">…</document></documents>` block and injected into the system/instruction area (after the system prompt, documents last) rather than inlined into message `content`:
     *   **Anthropic:** `system` is sent as a block array; the documents block carries `cache_control: { type: "ephemeral" }` for prompt caching.
     *   **OpenAI:** Documents are appended to the `system` role message, relying on automatic prefix caching.
@@ -118,7 +120,7 @@ Per turn, context is assembled stable-to-volatile for maximum prompt-cache reuse
 1. Built-in protocol block (fixed, §7.5)
 2. Global system prompt (`settings.systemPrompt`)
 3. Profile persona prompt (`profile.systemPrompt`, if assigned)
-4. `<documents>` block (chat-scoped files, §4)
+4. `<profile_documents>` block (profile-scoped files, profile chats only), then `<documents>` block (chat-scoped files, §4)
 5. Other sessions in the profile: `<session_digests>` + `<profile_memories>`, chronological, grouped by session
 6. Current session: `<conversation_summary>` (compaction segments, §7.6)
 7. Current session: `<session_memories>` + `<recalled_memories>` + `<calyx_context>` (date/time, profile, session number)
@@ -168,7 +170,7 @@ Any object key (including nested, e.g. a future MCP server's `headers.Authorizat
 ### 8.2 Backup File Format
 Current format is an **encrypted `.calyx` container** (magic bytes, plaintext JSON header, chunked AES-GCM ciphertext). The plaintext payload inside is a gzip NDJSON stream:
 ```
-{"type":"header","format":"calyx-backup","version":5,"dbSchema":6,"exportedAt":"…"}
+{"type":"header","format":"calyx-backup","version":5,"dbSchema":7,"exportedAt":"…"}
 {"type":"record","table":"chats","data":{…}}
 …
 {"type":"footer","counts":{"chats":N,"messages":N,…}}
@@ -184,9 +186,9 @@ The `LOCAL_ONLY_TABLES` constant in `index.html` (`vault`, `identity`, `syncStat
 ## 9. Shared Profiles (Collaboration)
 Full design: [`sharing.md`](sharing.md). Optional self-hosted PHP mailbox: [`../sync-server/README.md`](../sync-server/README.md). Key encryption notes: [`encryption.md`](encryption.md) §10.
 
-*   **Unit of sharing:** one profile per share (profile + its chats, messages, memories, files, images). Digests, segments, settings, API keys, `vault` and device identity are never synced.
+*   **Unit of sharing:** one profile per share (profile + its chats, messages, memories, files, images, profile files). Digests, segments, settings, API keys, `vault` and device identity are never synced. `profileFiles` route to a share via `profileId` and follow profile rules: only the owner adds/removes them; members' ops on them are dropped on receive.
 *   **Capture (data-access layer):** `prepareWriteCapture` is the single choke point inside `dbAdd`/`dbBulkAdd`/`dbPut`/`dbBulkPut`/`dbPatch`/`dbPatchWhere`/`dbDelete`. For records resolving (cached `chatId → profileId → shareId`) to a share it stamps `hlc` + `authorMemberId`/`authorDeviceId` and appends an op to `outbox`. `dbDelete`/cascade deletes write owner-only tombstones and throw for non-owners. Entirely a no-op while no `shares` row exists. Raw `db.<table>` writes on synced tables are banned outside this layer and `applyRemoteOp`.
 *   **Sync engine:** `pushShareOnce` (≤4 MB plaintext `gzip(NDJSON)` batches, AES-GCM with the epoch's profile key, Ed25519-signed by the device) and `pullShareOnce` (manifest re-verify, page batches from cursor, apply all ops in global HLC order, ack). Remote ops go through `applyRemoteOp`, which enforces role rules on receive (owner: any op; member: only new records or edits to own records, no profile puts, no deletes; deletes always win). Adaptive polling: ~3 s while the shared profile is open, ~30 s otherwise, paused while hidden. Snapshots (profile-scoped, same frame as batches) bootstrap new devices and are auto-uploaded by the owner device every 20 batches.
 *   **Membership/keys:** owner-signed manifest (`members`, per-device `wraps` of the profile key, `encryptedMeta` for display names); invite → join → mandatory 80-bit safety-code confirmation → approve; member removal bumps the epoch and rewraps; owner recovery from a `.calyx` backup is strict-replace.
 *   **Context composition:** for shared profiles `buildContextForChat` orders turns by HLC, prefixes user turns `[Name · YYYY-MM-DD HH:MM UTC]`, merges consecutive same-role turns (assistant runs labelled `(parallel reply n)`), enforces alternation/trailing user turn, adds `SHARED_PROFILE_BLOCK` to the protocol block and a `<sync_note>` for late-synced turns. A new remote message invalidates the chat's later local segments/digest. Non-shared profiles are unchanged.
-*   **UI & member restrictions:** per-author bubbles (own right, others left with derived color, AI full-width with model badge), **Send to AI** / **Add to chat**, late-block dividers, sidebar sync badge, profile-editor Sharing panel, Settings → My identity. Members cannot delete chats, edit/pin/delete memories, remove files, or edit the profile.
+*   **UI & member restrictions:** per-author bubbles (own right, others left with derived color, AI full-width with model badge), **Send to AI** / **Add to chat**, late-block dividers, sidebar sync badge, profile-editor Sharing panel, Settings → My identity. Members cannot delete chats, edit/pin/delete memories, remove files, add/remove profile files, or edit the profile.

@@ -271,8 +271,14 @@
     </header>
 
     <!-- Chat files bar -->
-    <div v-if="currentChat && chatFiles.length" class="shrink-0 px-4 py-2 border-b border-slate-200 dark:border-slate-800">
+    <div v-if="currentChat && (chatFiles.length || profileFiles.length)" class="shrink-0 px-4 py-2 border-b border-slate-200 dark:border-slate-800">
       <div class="flex flex-wrap items-center gap-2">
+        <div v-for="f in profileFiles" :key="'p' + f.id" title="Profile file (sent in every chat of this profile)"
+          class="flex items-center gap-1.5 rounded-lg border border-dashed border-indigo-300 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/40 px-2 py-1 text-xs">
+          <icon name="FileText" :size="13" class="text-indigo-500"></icon>
+          <span class="max-w-[160px] truncate" :title="f.name">{{ f.name }}</span>
+          <span class="text-slate-400">~{{ f.tokens.toLocaleString() }}tok</span>
+        </div>
         <div v-for="f in chatFiles" :key="f.id"
           class="flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-2 py-1 text-xs">
           <icon name="FileText" :size="13" class="text-indigo-500"></icon>
@@ -282,7 +288,7 @@
             <icon name="X" :size="12"></icon>
           </button>
         </div>
-        <span class="text-xs text-slate-400 ml-1">Total: ~{{ chatFilesTokens.toLocaleString() }} tokens</span>
+        <span class="text-xs text-slate-400 ml-1">Total: ~{{ (chatFilesTokens + profileFilesTokens).toLocaleString() }} tokens</span>
       </div>
     </div>
 
@@ -481,6 +487,24 @@
         <label class="block font-medium mb-1">Persona System Prompt</label>
         <textarea v-model="profilePromptDraft" rows="5" :disabled="profileReadonly" class="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-3 py-1.5 disabled:opacity-60"
           placeholder="e.g. You are a licensed clinical psychologist. Speak warmly and professionally..."></textarea>
+      </div>
+      <!-- Profile files -->
+      <div v-if="editingProfile" class="flex flex-col gap-2 border-t border-slate-200 dark:border-slate-800 pt-3">
+        <div class="flex items-center justify-between">
+          <h3 class="font-medium">Files</h3>
+          <button v-if="!profileReadonly" @click="profileFileInput?.click()" class="flex items-center gap-1 text-xs text-indigo-600 hover:underline">
+            <icon name="Paperclip" :size="13"></icon> Add files
+          </button>
+        </div>
+        <input ref="profileFileInput" type="file" multiple accept=".pdf,.txt,.md" class="hidden" @change="handleProfileFiles">
+        <p class="text-xs text-slate-500">Sent to the model in every chat of this profile.</p>
+        <div v-for="f in editorFiles" :key="f.id" class="flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 px-2 py-1 text-xs">
+          <icon name="FileText" :size="13" class="text-indigo-500"></icon>
+          <span class="flex-1 truncate" :title="f.name">{{ f.name }}</span>
+          <span class="text-slate-400">~{{ f.tokens.toLocaleString() }}tok</span>
+          <button v-if="!profileReadonly" @click="removeProfileFile(f.id)" class="text-slate-400 hover:text-red-500"><icon name="X" :size="12"></icon></button>
+        </div>
+        <span v-if="editorFiles.length" class="text-xs text-slate-400">Total: ~{{ editorFilesTokens.toLocaleString() }} tokens</span>
       </div>
       <!-- Sharing panel -->
       <div v-if="editingProfile" class="flex flex-col gap-2 border-t border-slate-200 dark:border-slate-800 pt-3">
@@ -1344,6 +1368,7 @@ const PROTOCOL_BLOCK = `You work inside Calyx, a chat workspace with persistent 
 - <session_memories>: facts saved earlier in the current session.
 - <recalled_memories>: older memories relevant to the current topic.
 - <conversation_summary>: summary of older parts of the current session. Recent turns follow verbatim.
+- <profile_documents>: files pinned to the whole profile; reference material for every turn of every session.
 - <documents>: files pinned to this chat; reference material for every turn.
 - <session_digests>: short summaries of other sessions in this profile.
 - <calyx_context>: current date/time (UTC, plus the user's current local time, time zone and offset), profile, session number.
@@ -1714,7 +1739,7 @@ async function* streamGemini(msgs, target, sysParts, meta, extraBody) {
 }
 
 function buildFlatSystemText(ctx) {
-  return [ctx.protocol, ctx.mainPrompt, ctx.personaPrompt, ctx.docsBlock, ctx.otherDigestsBlock,
+  return [ctx.protocol, ctx.mainPrompt, ctx.personaPrompt, ctx.profileDocsBlock, ctx.docsBlock, ctx.otherDigestsBlock,
     ctx.profileMemoriesBlock, ctx.summaryBlock, ctx.sessionMemoriesBlock, ctx.recalledBlock, ctx.syncNote, ctx.calyxContext]
     .filter(Boolean).join('\n\n');
 }
@@ -1724,7 +1749,8 @@ function buildAnthropicSystemBlocks(ctx) {
   if (ctx.protocol) blocks.push({ type: 'text', text: ctx.protocol });
   if (ctx.mainPrompt) blocks.push({ type: 'text', text: ctx.mainPrompt });
   if (ctx.personaPrompt) blocks.push({ type: 'text', text: ctx.personaPrompt });
-  if (ctx.docsBlock) blocks.push({ type: 'text', text: ctx.docsBlock, cache_control: { type: 'ephemeral' } });
+  const docs = [ctx.profileDocsBlock, ctx.docsBlock].filter(Boolean).join('\n');
+  if (docs) blocks.push({ type: 'text', text: docs, cache_control: { type: 'ephemeral' } });
   const block5 = [ctx.otherDigestsBlock, ctx.profileMemoriesBlock].filter(Boolean).join('\n');
   if (block5) blocks.push({ type: 'text', text: block5, cache_control: { type: 'ephemeral' } });
   if (ctx.summaryBlock) blocks.push({ type: 'text', text: ctx.summaryBlock, cache_control: { type: 'ephemeral' } });
@@ -1836,10 +1862,10 @@ function normalizeText(t) {
   return t.replace(/\r\n/g, '\n').replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim();
 }
 
-function buildDocsBlock(files) {
+function buildDocsBlock(files, tag = 'documents') {
   if (!files.length) return '';
   const docs = files.map((f, i) => `<document index="${i + 1}" name="${escapeXml(f.name)}">\n${f.text}\n</document>`).join('\n');
-  return `<documents>\n${docs}\n</documents>`;
+  return `<${tag}>\n${docs}\n</${tag}>`;
 }
 
 /* ---------------------------------------------------------------------- */
@@ -1960,6 +1986,26 @@ db.version(6).stores({
   tombstones: 'id, shareId, hlc',
   agents: 'id, updatedAt',
   chatAgents: 'id, updatedAt'
+});
+db.version(7).stores({
+  chats: 'id, updatedAt, isPinned, profileId',
+  messages: 'id, chatId, createdAt',
+  settings: 'key',
+  files: 'id, chatId, hash',
+  profiles: 'id, updatedAt, shareId',
+  memories: 'id, chatId, createdAt, category, pinned',
+  segments: 'id, chatId, toAt',
+  digests: 'id, chatId',
+  vault: 'key',
+  images: 'id, chatId, messageId',
+  identity: 'key',
+  shares: 'id, profileId',
+  syncState: 'shareId',
+  outbox: 'id, shareId, createdAt',
+  tombstones: 'id, shareId, hlc',
+  agents: 'id, updatedAt',
+  chatAgents: 'id, updatedAt',
+  profileFiles: 'id, profileId, hash'
 });
 
 /* ---------------------------------------------------------------------- */
@@ -2163,7 +2209,7 @@ async function regenerateRecoveryKey(currentSecret) {
 async function detectVaultState() {
   const kr = await loadKeyring();
   if (!kr) {
-    for (const name of ['chats', 'messages', 'profiles', 'memories', 'files', 'segments', 'digests']) {
+    for (const name of ['chats', 'messages', 'profiles', 'memories', 'files', 'profileFiles', 'segments', 'digests']) {
       if (await db.table(name).count() > 0) return 'migrate';
     }
     return 'first-run';
@@ -2176,6 +2222,7 @@ const PLAIN_FIELDS = {
   chats: ['id', 'createdAt', 'updatedAt', 'isPinned', 'profileId', 'hlc'],
   messages: ['id', 'chatId', 'createdAt', 'updatedAt', 'hlc'],
   files: ['id', 'chatId', 'hash', 'createdAt', 'updatedAt', 'hlc'],
+  profileFiles: ['id', 'profileId', 'hash', 'createdAt', 'updatedAt', 'hlc'],
   profiles: ['id', 'createdAt', 'updatedAt', 'shareId', 'hlc'],
   memories: ['id', 'chatId', 'createdAt', 'updatedAt', 'category', 'pinned', 'hlc'],
   segments: ['id', 'chatId', 'toAt', 'createdAt', 'updatedAt'],
@@ -2229,7 +2276,7 @@ async function open(table, stored) {
 /* ---- Shared-profile sync capture: HLC stamping, outbox append, owner-only
    tombstones. A no-op while no `shares` row exists — every lookup below
    resolves to null. See docs/sharing.md §4. ---- */
-const SYNCED_TABLES = ['profiles', 'chats', 'messages', 'memories', 'files', 'images'];
+const SYNCED_TABLES = ['profiles', 'chats', 'messages', 'memories', 'files', 'images', 'profileFiles'];
 
 // profileId -> shareId|null, chatId -> profileId|null — refreshed on every
 // write/delete of the owning row so lookups never see stale routing.
@@ -2262,7 +2309,7 @@ async function resolveChatShareId(chatId) {
 // records — both expose the same plaintext routing fields at the top level.
 async function resolveRowShareId(table, row) {
   if (table === 'profiles') return row.shareId || null;
-  if (table === 'chats') return resolveProfileShareId(row.profileId);
+  if (table === 'chats' || table === 'profileFiles') return resolveProfileShareId(row.profileId);
   return resolveChatShareId(row.chatId); // messages, memories, files, images
 }
 
@@ -2907,7 +2954,7 @@ async function handleNewRemoteMessage(data) {
 async function applyRemoteOp(op, signer, { bootstrap = false } = {}) {
   const { table, recordId, data, hlc, shareId } = op;
   if (signer.role !== 'owner') {
-    if (op.op === 'delete' || table === 'profiles') return;
+    if (op.op === 'delete' || table === 'profiles' || table === 'profileFiles') return;
     if (!data || data.authorMemberId !== signer.memberId) return;
     const existingRaw = await db.table(table).get(recordId);
     if (existingRaw) {
@@ -2979,6 +3026,12 @@ async function* generateSnapshotLines(profileId) {
       yield JSON.stringify({ type: 'record', table, data }) + '\n';
       counts[table]++;
     }
+  }
+
+  counts.profileFiles = 0;
+  for (const row of await db.table('profileFiles').where('profileId').equals(profileId).toArray()) {
+    yield JSON.stringify({ type: 'record', table: 'profileFiles', data: await open('profileFiles', row) }) + '\n';
+    counts.profileFiles++;
   }
 
   yield JSON.stringify({ type: 'footer', counts }) + '\n';
@@ -3792,7 +3845,7 @@ async function sealRemainingPlaintextRecords(onProgress) {
       const todo = page.filter(r => !r.enc && !(name === 'settings' && SETTINGS_PLAINTEXT_KEYS.has(r.key)));
       if (todo.length) {
         const sealed = await Promise.all(todo.map(async r => {
-          if (name === 'files') r = { ...r, hash: await hmacHex(VAULT.hmacKey, r.text) };
+          if (name === 'files' || name === 'profileFiles') r = { ...r, hash: await hmacHex(VAULT.hmacKey, r.text) };
           return seal(name, r);
         }));
         await table.bulkPut(sealed);
@@ -3828,7 +3881,7 @@ async function hasUnsealedRecords() {
 
 const BACKUP_FORMAT = 'calyx-backup';
 const BACKUP_VERSION = 5;
-const DB_SCHEMA_VERSION = 6;
+const DB_SCHEMA_VERSION = 7;
 const IMPORT_BATCH_SIZE = 500;
 
 const DEFAULT_SETTINGS = {
@@ -4264,7 +4317,7 @@ async function writeBackupFile(makeLines, mode) {
     if (obj.type !== 'record' || !tableNames.includes(obj.table)) continue;
     if (obj.table === 'settings' && isSecretKey(obj.data.key)) continue;
     const data = sanitizeRecord(obj.table, obj.data);
-    if (obj.table === 'files' && data.text != null) data.hash = await hmacHex(VAULT.hmacKey, data.text);
+    if ((obj.table === 'files' || obj.table === 'profileFiles') && data.text != null) data.hash = await hmacHex(VAULT.hmacKey, data.text);
     batches[obj.table].push(data);
     await flush(obj.table, false);
   }
@@ -4528,6 +4581,9 @@ const app = createApp({
     const inputText = ref('');
     const attachments = ref([]);
     const chatFiles = ref([]);
+    const profileFiles = ref([]);   // files of the current chat's profile (read-only in chat view)
+    const editorFiles = ref([]);    // files of the profile open in the editor
+    const profileFileInput = ref(null);
     const pendingDocIds = ref([]);
 
     const editingTitle = ref(false);
@@ -4681,6 +4737,7 @@ const app = createApp({
     const cannotSend = computed(() => !currentChat.value || streaming.value
       || (!inputText.value.trim() && !attachments.value.length && !pendingDocIds.value.length));
     watch(() => currentChat.value?.profileId, id => setCurrentOpenProfile(id), { immediate: true });
+    watch(() => currentChat.value?.profileId, id => refreshProfileFiles(id));
 
     /* ---- Sharing panel, join flow, sync badge ---- */
     const sharing = reactive({ serverUrl: '', createSecret: '', busy: false, error: '', invite: '', pending: [], names: {} });
@@ -4893,6 +4950,8 @@ const app = createApp({
     });
     const chatIds = computed(() => chats.value.map(c => c.id));
     const chatFilesTokens = computed(() => chatFiles.value.reduce((s, f) => s + f.tokens, 0));
+    const profileFilesTokens = computed(() => profileFiles.value.reduce((s, f) => s + f.tokens, 0));
+    const editorFilesTokens = computed(() => editorFiles.value.reduce((s, f) => s + f.tokens, 0));
     const chatMemoriesDesc = computed(() => [...chatMemories.value].sort((a, b) => b.createdAt - a.createdAt));
     const streamingDisplay = computed(() => stripMemoryTagsForDisplay(streamingContent.value));
 
@@ -5184,8 +5243,16 @@ const app = createApp({
     }
 
     /* ---- Profiles CRUD ---- */
+    async function refreshProfileFiles(profileId) {
+      profileFiles.value = profileId ? await dbWhereEquals('profileFiles', 'profileId', profileId, 'createdAt') : [];
+    }
+
     function openProfileEditor(profile) {
       editingProfile.value = profile;
+      editorFiles.value = [];
+      if (profile) dbWhereEquals('profileFiles', 'profileId', profile.id, 'createdAt').then(rows => {
+        if (editingProfile.value?.id === profile.id) editorFiles.value = rows;
+      });
       profileNameDraft.value = profile ? profile.name : '';
       profilePromptDraft.value = profile ? (profile.systemPrompt || '') : '';
       profileDeleteAlsoChats.value = false;
@@ -5230,6 +5297,7 @@ const app = createApp({
       } else {
         await dbPatchWhere('chats', 'profileId', profile.id, { profileId: null, updatedAt: Date.now() });
       }
+      for (const f of await db.profileFiles.where('profileId').equals(profile.id).toArray()) await dbDelete('profileFiles', f.id);
       await dbDelete('profiles', profile.id);
       showProfileEditor.value = false;
       await refreshProfiles();
@@ -5377,6 +5445,9 @@ const app = createApp({
     async function buildContextForChat(chat, allMessages, queryText) {
       const profile = chat.profileId ? profiles.value.find(p => p.id === chat.profileId) : null;
       const docsBlock = buildDocsBlock(chatFiles.value);
+      const profileDocsBlock = profile
+        ? buildDocsBlock(await dbWhereEquals('profileFiles', 'profileId', profile.id, 'createdAt'), 'profile_documents')
+        : '';
 
       let otherDigestsBlock = '', profileMemoriesBlock = '', recalledBlock = '', overCapWarned = false;
 
@@ -5480,7 +5551,7 @@ const app = createApp({
         protocol: PROTOCOL_BLOCK + (branchingEnabled ? `\n${BRANCHING_BLOCK}` : '') + (share ? SHARED_PROFILE_BLOCK : ''),
         mainPrompt: settings.systemPrompt || '',
         personaPrompt: profile?.systemPrompt || '',
-        docsBlock, otherDigestsBlock, profileMemoriesBlock, recalledBlock,
+        profileDocsBlock, docsBlock, otherDigestsBlock, profileMemoriesBlock, recalledBlock,
         summaryBlock, sessionMemoriesBlock, syncNote, calyxContext,
         historyMsgs, overCapWarned, branchingEnabled
       };
@@ -5515,7 +5586,7 @@ const app = createApp({
     async function addChatFile(name, type, rawText) {
       const text = normalizeText(rawText);
       const hash = await hmacHex(VAULT.hmacKey, text);
-      if (chatFiles.value.some(f => f.hash === hash)) {
+      if (chatFiles.value.some(f => f.hash === hash) || profileFiles.value.some(f => f.hash === hash)) {
         showToast(`Duplicate content skipped: ${name}`, 'error');
         return;
       }
@@ -5525,9 +5596,22 @@ const app = createApp({
       await dbAdd('files', record);
       chatFiles.value.push(record);
       pendingDocIds.value.push(record.id);
-      if (chatFilesTokens.value > settings.docTokenWarn) {
-        showToast(`Document context is large (~${chatFilesTokens.value.toLocaleString()} tokens)`, 'error');
+      const total = chatFilesTokens.value + profileFilesTokens.value;
+      if (total > settings.docTokenWarn) {
+        showToast(`Document context is large (~${total.toLocaleString()} tokens)`, 'error');
       }
+    }
+
+    // Extracts text from a TXT/MD/PDF file; null when the type is unsupported.
+    async function readDocFile(file) {
+      const ext = file.name.slice(file.name.lastIndexOf('.')).toLowerCase();
+      if (file.type === 'application/pdf' || ext === '.pdf') {
+        return { type: 'pdf', text: await extractPdfText(file, settings.pdfPageLimit, settings.pdfSizeLimitMB) };
+      }
+      if (file.type === 'text/plain' || file.type === 'text/markdown' || ext === '.txt' || ext === '.md') {
+        return { type: 'text', text: await file.text() };
+      }
+      return null;
     }
 
     async function handleFiles(event) {
@@ -5535,23 +5619,60 @@ const app = createApp({
       event.target.value = '';
       for (const file of files) {
         try {
-          const ext = file.name.slice(file.name.lastIndexOf('.')).toLowerCase();
           if (file.type.startsWith('image/')) {
             const img = await normalizeImage(file);
             attachments.value.push({ type: 'image', name: file.name, ...img });
-          } else if (file.type === 'application/pdf' || ext === '.pdf') {
-            const text = await extractPdfText(file, settings.pdfPageLimit, settings.pdfSizeLimitMB);
-            await addChatFile(file.name, 'pdf', text);
-          } else if (file.type === 'text/plain' || file.type === 'text/markdown' || ext === '.txt' || ext === '.md') {
-            const text = await file.text();
-            await addChatFile(file.name, 'text', text);
-          } else {
-            showToast(`Unsupported file type: ${file.name}`, 'error');
+            continue;
           }
+          const doc = await readDocFile(file);
+          if (doc) await addChatFile(file.name, doc.type, doc.text);
+          else showToast(`Unsupported file type: ${file.name}`, 'error');
         } catch (err) {
           showToast(err.message, 'error');
         }
       }
+    }
+
+    /* ---- Profile files (owner/non-shared only; members see them read-only) ---- */
+    async function handleProfileFiles(event) {
+      const files = Array.from(event.target.files);
+      event.target.value = '';
+      const profile = editingProfile.value;
+      if (!profile || profileReadonly.value) return;
+      for (const file of files) {
+        try {
+          const doc = await readDocFile(file);
+          if (!doc) { showToast(`Unsupported file type: ${file.name}`, 'error'); continue; }
+          const text = normalizeText(doc.text);
+          const hash = await hmacHex(VAULT.hmacKey, text);
+          if (editorFiles.value.some(f => f.hash === hash)) {
+            showToast(`Duplicate content skipped: ${file.name}`, 'error');
+            continue;
+          }
+          const now = Date.now();
+          const record = { id: crypto.randomUUID(), profileId: profile.id, name: file.name, type: doc.type, hash, text, tokens: estimateTokens(text), createdAt: now, updatedAt: now };
+          await dbAdd('profileFiles', record);
+          editorFiles.value.push(record);
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      }
+      if (editorFilesTokens.value > settings.docTokenWarn) {
+        showToast(`Profile document context is large (~${editorFilesTokens.value.toLocaleString()} tokens)`, 'error');
+      }
+      if (currentChat.value?.profileId === profile.id) await refreshProfileFiles(profile.id);
+    }
+
+    async function removeProfileFile(id) {
+      if (profileReadonly.value) return;
+      try {
+        await dbDelete('profileFiles', id);
+      } catch (err) {
+        showToast(err.message, 'error');
+        return;
+      }
+      editorFiles.value = editorFiles.value.filter(f => f.id !== id);
+      if (currentChat.value?.profileId === editingProfile.value?.id) await refreshProfileFiles(editingProfile.value.id);
     }
 
     function removeAttachment(i) {
@@ -5812,6 +5933,7 @@ const app = createApp({
       await refreshShares();
       if (!currentChatId.value) return;
       if (!currentChat.value) { currentChatId.value = null; messages.value = []; chatFiles.value = []; chatMemories.value = []; currentSegments.value = []; return; }
+      await refreshProfileFiles(currentChat.value.profileId);
       const id = currentChatId.value;
       const [msgs, files] = await Promise.all([
         dbWhereEquals('messages', 'chatId', id, 'createdAt'),
@@ -5829,6 +5951,7 @@ const app = createApp({
       lockVault();
       chats.value = []; profiles.value = []; currentChatId.value = null; messages.value = [];
       chatMemories.value = []; currentSegments.value = []; chatFiles.value = []; pendingDocIds.value = [];
+      profileFiles.value = []; editorFiles.value = [];
       showSettings.value = false; showMemoryPanel.value = false; showProfileEditor.value = false; showJoin.value = false;
       shareStatus.value = {}; shareRows.value = {}; resetSharing();
       recoveryKeyDisplay.value = null; Object.assign(securityForm, emptySecurityForm);
@@ -6051,6 +6174,7 @@ const app = createApp({
       chatMemories, chatMemoriesDesc, currentSegments, showSegmentsViewer, compacting,
       streaming, streamingContent, streamingDisplay, inputText, attachments,
       chatFiles, chatFilesTokens, pendingDocIds,
+      profileFiles, profileFilesTokens, editorFiles, editorFilesTokens, profileFileInput, handleProfileFiles, removeProfileFile,
       editingTitle, titleDraft, titleInput, messageStream, inputArea, fileInput,
       showMemoryPanel, memoryTab, profileMemoriesList, editingMemoryId, memoryDraft,
       newMemoryCategory, newMemoryWhen, newMemoryContent,
