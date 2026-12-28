@@ -9,7 +9,7 @@
      or the app will not start (CSP blocks the script). 'unsafe-eval' is required by Vue's in-browser template compiler. connect-src is open on purpose:
      Local/LAN endpoints and the sync mailbox URL are user-configured. External scripts/styles carry
      SRI hashes; keep versions pinned and regenerate hashes when bumping one. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-F+jsGRnB4BomoDHagnjciCDd6EqxwnX+aI0ecaUVc6A=' 'unsafe-eval' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; style-src 'unsafe-inline' https://cdnjs.cloudflare.com; img-src 'self' data: blob:; connect-src https: http:; worker-src blob:; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-WKLu18XCYuusYNpdwQ4HLbag0TUGsEKl9vxIbx+80M8=' 'unsafe-eval' https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; style-src 'unsafe-inline' https://cdnjs.cloudflare.com; img-src 'self' data: blob:; connect-src https: http:; worker-src blob:; base-uri 'none'; form-action 'none'; object-src 'none'">
 
 <!-- Tailwind CSS (Runtime) -->
 <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.3.5/dist/index.global.js" integrity="sha384-t+qLIxS5zM/KF99/doWY+dxTsavdvgayaZt8A9ntLsUjEkiXzYl5M3Ij8zVFPL9j" crossorigin="anonymous"></script>
@@ -63,7 +63,7 @@
   ::-webkit-scrollbar-thumb { background: rgba(120,120,120,.4); border-radius: 4px; }
   ::-webkit-scrollbar-thumb:hover { background: rgba(120,120,120,.6); }
 
-  textarea.autosize { resize: none; overflow-y: auto; max-height: 240px; }
+  textarea.autosize { resize: none; overflow-y: hidden; max-height: 240px; }
 
   /* Prevent iOS Safari auto-zoom on focus for touch devices only; desktop sizing untouched */
   @media (pointer: coarse) {
@@ -228,7 +228,7 @@
   <main class="flex-1 flex flex-col min-w-0">
 
     <!-- Header -->
-    <header class="min-h-14 shrink-0 flex items-center gap-2 px-4 pt-[env(safe-area-inset-top)] border-b border-slate-200 dark:border-slate-800">
+    <header class="min-h-14 shrink-0 flex flex-wrap sm:flex-nowrap items-center gap-x-1 sm:gap-x-2 px-3 sm:px-4 pt-[env(safe-area-inset-top)] max-sm:pb-1 border-b border-slate-200 dark:border-slate-800">
       <button @click="sidebarOpen = true" class="lg:hidden shrink-0 p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-400 pointer-coarse:tap-target"
         aria-label="Open sidebar" :aria-expanded="sidebarOpen">
         <icon name="Menu" :size="20"></icon>
@@ -245,21 +245,30 @@
             Session #{{ currentSessionInfo.n }}
           </span>
         </div>
+        <!-- Mobile: forces actions onto a second row (menu/title/lock stay on the first) -->
+        <div class="order-1 w-full h-0 sm:hidden"></div>
         <select v-if="!isSharedChat" :value="currentChat.profileId || ''" @change="setChatProfile(currentChat, $event.target.value || null)"
-          class="shrink-0 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1 max-w-[96px] sm:max-w-[140px]" title="Profile">
+          class="max-sm:order-2 max-sm:flex-1 min-w-0 sm:shrink-0 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent px-2 py-1 sm:max-w-[140px] pointer-coarse:min-h-11" title="Profile">
           <option value="">No profile</option>
           <option v-for="p in assignableProfiles" :key="p.id" :value="p.id">{{ p.name }}</option>
         </select>
+        <button v-if="filesCount" @click="filesBarOpen = !filesBarOpen" :aria-expanded="filesBarOpen"
+          :title="`${filesCount} ${filesCount === 1 ? 'file' : 'files'} · ~${(chatFilesTokens + profileFilesTokens).toLocaleString()} tokens`"
+          class="max-sm:order-2 shrink-0 flex items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-xs hover:bg-slate-200 dark:hover:bg-slate-800 pointer-coarse:min-h-11"
+          :class="filesBarOpen ? 'text-indigo-500' : 'text-slate-400'">
+          <icon name="Paperclip" :size="16"></icon>
+          <span>{{ filesCount }}</span>
+        </button>
         <button @click="compactNow" :disabled="compacting" title="Compact now"
-          class="p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-400 disabled:opacity-40 pointer-coarse:tap-target">
+          class="max-sm:order-2 p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-400 disabled:opacity-40 pointer-coarse:tap-target">
           <icon name="Scissors" :size="16"></icon>
         </button>
         <button @click="toggleMemoryPanel" title="Memories"
-          class="p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-800 pointer-coarse:tap-target"
+          class="max-sm:order-2 p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-800 pointer-coarse:tap-target"
           :class="showMemoryPanel ? 'text-indigo-500' : 'text-slate-400'">
           <icon name="Brain" :size="18"></icon>
         </button>
-        <button v-if="canEditChat(currentChat)" @click="togglePin(currentChat)" class="max-sm:hidden p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-800 pointer-coarse:tap-target"
+        <button v-if="canEditChat(currentChat)" @click="togglePin(currentChat)" class="max-sm:order-2 p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-800 pointer-coarse:tap-target"
           :class="currentChat.isPinned ? 'text-indigo-500' : 'text-slate-400'" title="Pin chat">
           <icon name="Pin" :size="18"></icon>
         </button>
@@ -268,7 +277,7 @@
         <h1 class="flex-1 text-base font-medium text-slate-400">Select or start a chat</h1>
       </template>
 
-      <button @click="toggleTheme" class="max-sm:hidden p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-400 pointer-coarse:tap-target" title="Toggle theme">
+      <button @click="toggleTheme" :class="currentChat && 'max-sm:order-2'" class="p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-400 pointer-coarse:tap-target" title="Toggle theme">
         <icon :name="settings.theme === 'dark' ? 'Sun' : 'Moon'" :size="18"></icon>
       </button>
       <button v-if="hasPasswordProtection" @click="lockVaultNow" class="p-1.5 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-400 pointer-coarse:tap-target" title="Lock">
@@ -277,14 +286,9 @@
     </header>
 
     <!-- Chat files bar -->
-    <div v-if="currentChat && (chatFiles.length || profileFiles.length)" class="shrink-0 px-4 py-2 border-b border-slate-200 dark:border-slate-800">
-      <button @click="filesBarOpen = !filesBarOpen" :aria-expanded="filesBarOpen"
-        class="flex w-full items-center gap-2 text-xs text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 pointer-coarse:tap-target">
-        <icon :name="filesBarOpen ? 'ChevronDown' : 'ChevronRight'" :size="14"></icon>
-        <icon name="Paperclip" :size="13"></icon>
-        <span>{{ chatFiles.length + profileFiles.length }} {{ chatFiles.length + profileFiles.length === 1 ? 'file' : 'files' }} · ~{{ (chatFilesTokens + profileFilesTokens).toLocaleString() }} tokens</span>
-      </button>
-      <div v-if="filesBarOpen" class="flex flex-wrap items-center gap-2 mt-2 max-h-[40vh] overflow-y-auto">
+    <div v-if="currentChat && filesCount && filesBarOpen" class="shrink-0 px-4 py-2 border-b border-slate-200 dark:border-slate-800">
+      <p class="text-xs text-slate-500 dark:text-slate-400">{{ filesCount }} {{ filesCount === 1 ? 'file' : 'files' }} · ~{{ (chatFilesTokens + profileFilesTokens).toLocaleString() }} tokens</p>
+      <div class="flex flex-wrap items-center gap-2 mt-2 max-h-[40vh] overflow-y-auto">
         <div v-for="f in profileFiles" :key="'p' + f.id" title="Profile file (sent in every chat of this profile)"
           class="flex items-center gap-1.5 rounded-lg border border-dashed border-indigo-300 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/40 px-2 py-1 text-xs">
           <icon name="FileText" :size="13" class="text-indigo-500"></icon>
@@ -383,9 +387,9 @@
     <!-- Input area -->
     <div class="shrink-0 border-t border-slate-200 dark:border-slate-800 p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
       <div class="max-w-3xl mx-auto rounded-2xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus-within:border-indigo-400 dark:focus-within:border-indigo-500 transition-colors">
-        <div class="flex items-center gap-1.5 px-2.5 py-2.5">
+        <div class="flex flex-wrap sm:flex-nowrap items-center gap-1.5 px-2.5 py-2.5">
           <button @click="triggerFileInput" :disabled="streaming" title="Attach file"
-            class="shrink-0 w-8 h-8 flex items-center justify-center rounded-lg text-slate-400 hover:text-indigo-500 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors pointer-coarse:tap-target">
+            class="max-sm:order-2 shrink-0 w-8 h-8 flex items-center justify-center rounded-lg text-slate-400 hover:text-indigo-500 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors pointer-coarse:tap-target">
             <icon name="Paperclip" :size="17"></icon>
           </button>
           <textarea ref="inputArea" v-model="inputText" rows="1"
@@ -393,25 +397,25 @@
             :disabled="!currentChat || streaming"
             @keydown.enter.exact.prevent="sendMessage(!isSharedChat || hasApiKey)"
             @input="autoResizeInput"
-            class="autosize flex-1 bg-transparent focus:outline-none text-sm pointer-coarse:text-base leading-6 placeholder:text-slate-400 disabled:cursor-not-allowed"></textarea>
-          <div class="shrink-0 flex items-center gap-1">
+            class="autosize max-sm:order-1 max-sm:basis-full flex-1 min-w-0 bg-transparent focus:outline-none text-sm pointer-coarse:text-base leading-6 placeholder:text-slate-400 disabled:cursor-not-allowed"></textarea>
+          <div class="max-sm:order-2 max-sm:flex-1 min-w-0 sm:shrink-0 flex items-center gap-1">
             <icon v-if="agentResolution.fallback" name="TriangleAlert" :size="14" :title="agentResolution.fallback" class="text-amber-500"></icon>
             <select :value="agentResolution.agent?.id || ''" @change="setChatAgent($event.target.value)" :disabled="!currentChat || streaming"
               :title="agentResolution.fallback || 'Model'" aria-label="Model"
-              class="max-w-28 sm:max-w-40 h-8 rounded-lg border bg-transparent px-1.5 text-xs disabled:opacity-40 pointer-coarse:tap-target"
+              class="max-sm:flex-1 min-w-0 sm:max-w-40 h-8 rounded-lg border bg-transparent px-1.5 text-xs disabled:opacity-40 pointer-coarse:min-h-11"
               :class="agentResolution.fallback ? 'border-amber-500 text-amber-600 dark:text-amber-400' : 'border-slate-300 dark:border-slate-700 text-slate-500 dark:text-slate-300'">
               <option value="">Default</option>
               <option v-for="a in agents" :key="a.id" :value="a.id">{{ a.name }}</option>
             </select>
           </div>
           <button v-if="isSharedChat" @click="sendMessage(false)" :disabled="cannotSend" title="Add to chat (not sent to AI)"
-            class="shrink-0 h-8 px-2 flex items-center gap-1 rounded-xl border border-slate-300 dark:border-slate-700 text-xs text-slate-500 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors pointer-coarse:tap-target">
+            class="max-sm:order-2 shrink-0 h-8 px-2 flex items-center gap-1 rounded-xl border border-slate-300 dark:border-slate-700 text-xs text-slate-500 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed transition-colors pointer-coarse:tap-target">
             <icon name="MessageSquarePlus" :size="15"></icon>
             <span class="max-sm:hidden">Add to chat</span>
           </button>
           <button @click="sendMessage()" :disabled="cannotSend || (isSharedChat && !hasApiKey)"
             :title="isSharedChat ? (hasApiKey ? 'Send to AI' : 'Set an API key to send to AI') : 'Send'"
-            class="shrink-0 w-8 h-8 flex items-center justify-center rounded-xl bg-indigo-600 text-white disabled:opacity-40 disabled:cursor-not-allowed hover:bg-indigo-500 active:bg-indigo-700 transition-colors pointer-coarse:tap-target">
+            class="max-sm:order-2 shrink-0 w-8 h-8 flex items-center justify-center rounded-xl bg-indigo-600 text-white disabled:opacity-40 disabled:cursor-not-allowed hover:bg-indigo-500 active:bg-indigo-700 transition-colors pointer-coarse:tap-target">
             <icon name="Send" :size="17"></icon>
           </button>
         </div>
@@ -4762,6 +4766,7 @@ const app = createApp({
     const cannotSend = computed(() => !currentChat.value || streaming.value
       || (!inputText.value.trim() && !attachments.value.length && !pendingDocIds.value.length));
     const filesBarOpen = ref(false);
+    const filesCount = computed(() => chatFiles.value.length + profileFiles.value.length);
     watch(currentChatId, () => { filesBarOpen.value = false; });
     watch(() => currentChat.value?.profileId, id => setCurrentOpenProfile(id), { immediate: true });
     watch(() => currentChat.value?.profileId, id => refreshProfileFiles(id));
@@ -5725,6 +5730,7 @@ const app = createApp({
       if (!el) return;
       el.style.height = 'auto';
       el.style.height = Math.min(el.scrollHeight, 240) + 'px';
+      el.style.overflowY = el.scrollHeight > 240 ? 'auto' : 'hidden';
     }
 
     /* ---- Sending & streaming ---- */
@@ -5778,7 +5784,7 @@ const app = createApp({
       pendingDocIds.value = [];
       inputText.value = '';
       attachments.value = [];
-      if (inputArea.value) { inputArea.value.style.height = 'auto'; }
+      if (inputArea.value) { inputArea.value.style.height = 'auto'; inputArea.value.style.overflowY = 'hidden'; }
       await nextTick(); scrollToBottom();
 
       // Auto-name chat after first user message
@@ -6205,7 +6211,7 @@ const app = createApp({
       groupedChats, currentSessionInfo,
       chatMemories, chatMemoriesDesc, currentSegments, showSegmentsViewer, compacting,
       streaming, streamingContent, streamingDisplay, inputText, attachments,
-      chatFiles, chatFilesTokens, pendingDocIds, filesBarOpen,
+      chatFiles, chatFilesTokens, pendingDocIds, filesBarOpen, filesCount,
       profileFiles, profileFilesTokens, editorFiles, editorFilesTokens, profileFileInput, handleProfileFiles, removeProfileFile,
       editingTitle, titleDraft, titleInput, messageStream, inputArea, fileInput,
       showMemoryPanel, memoryTab, profileMemoriesList, editingMemoryId, memoryDraft,
